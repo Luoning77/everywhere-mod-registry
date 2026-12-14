@@ -402,7 +402,7 @@ async function replaceGitHubRollingAsset({
     repo,
     tagName: indexTag,
     name: "Mod Registry Index",
-    body: "Rolling signed v1 mod repository index (`index.json`) and companion metadata. Do not edit manually.",
+    body: "Rolling signed mod repository index (`index.json`) and companion metadata. Do not edit manually.",
     prerelease: false,
     githubToken,
     fetchImpl,
@@ -777,7 +777,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     const cnbIndexRelease = await ensureCnbRelease({
       tagName: indexTag,
       name: "Mod Registry Index",
-      body: "Rolling signed v1 mod repository index (`index.json`) and companion metadata. Do not edit manually.",
+      body: "Rolling signed mod repository index (`index.json`) and companion metadata. Do not edit manually.",
       prerelease: false,
       cnbRepo: plan.cnbRepo,
       cnbToken,

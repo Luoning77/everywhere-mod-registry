@@ -31,14 +31,14 @@
   - 当模组包带有 GitHub Artifact Attestations（`actions/attest-build-provenance`）时，CI 会自动调用 `gh attestation verify`（拒绝 self-hosted runner）验证该 `.zip` 确实由公开仓库的指定 Commit 和 Workflow 编译产出，并将结果写入带签名的 `provenance.json`。
 - **签名吊销清单 / Kill-Switch（`revocations.json`，事后快速止损）**：
   - 一旦发现投毒、账号被盗或严重违规版本，可通过 [`revocations.json`](revocations.json) 立即在构建阶段拦截并下发带签名的吊销清单，客户端将强制隔离禁用对应版本。详见 [模组吊销与滥用举报说明](docs/revocations.zh-Hans.md)。
-- **冷版本分片与外置图标（`format: 2` 就绪）**：
-  - 切换至 `format: 2` 后，`index.json` 默认仅内联带频道版本与最新 `inlineVersionLimit`（默认 `1`）个版本，完整版本历史会写入按模组 ID 发布的独立元数据 Release（`<mod-id>` Tag，文件名 `../<mod-id>/versions.<sha8>.json` 并以 `versionsSha256` 锚定），从而保持 `<mod-id>-<version>` 发版严格不可变；图标也会外置为最大 **256 KiB** 的 Release 资产（`../<latest-tag>/icon.<ext>`）。
+- **冷版本分片与外置图标（`format: 2`）**：
+  - `index.json` 默认仅内联带频道版本与最新 `inlineVersionLimit`（默认 `1`）个版本，完整版本历史会写入按模组 ID 发布的独立元数据 Release（`<mod-id>` Tag，文件名 `../<mod-id>/versions.<sha8>.json` 并以 `versionsSha256` 锚定），从而保持 `<mod-id>-<version>` 发版严格不可变；图标以外置为最大 **256 KiB** 的 Release 资产托管（`../<latest-tag>/icon.<ext>`）。
 - **信任边界声明**：官方源签名证明“分发的二进制与本仓库发布的镜像完全一致且未被中间人篡改”，但**不**代表第三方社区模组等同于 Sylinko 官方第一方代码。模组在 Everywhere 宿主进程内运行，安装前请始终确认作者信誉、源码溯源状态及行为声明。
 
 ## 提交或更新模组（Pull Request）
 
 1. 使用 [`Everywhere.Modding.Sdk`](https://www.nuget.org/packages/Everywhere.Modding.Sdk) 打包并本地测试你的 `.zip` 模组包。
-   - 确保包内 `mod.json` 拥有非空本地化描述、合法的兼容版本范围；`format: 1` 过渡期内若设置了 `icon`，图标文件暂需 **≤ 32 KiB**（切换至 `format: 2` 后外置图标上限放宽至 **256 KiB**）。
+   - 确保包内 `mod.json` 拥有非空本地化描述、合法的兼容版本范围；若设置了 `icon`，外置图标文件需 **≤ 256 KiB**（`format: 2` 以独立 Release 资产托管）。
 2. 将 `.zip` 发布到不可变的 `https://` 地址（例如你自己的 GitHub Release），并计算小写 64 位十六进制 SHA-256。*（强烈建议同时在工作流中开启 SLSA Build Provenance，详见[溯源指南](docs/autoupdate-and-provenance.zh-Hans.md)。）*
 3. 新增或追加更新 `mods/<your-mod-id>/mod.json`（建议保留历史安全版本在 `versions[]` 中，方便用户在意外情况下回滚）：
 

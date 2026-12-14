@@ -31,13 +31,13 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
   - When a package carries GitHub Artifact Attestations (`actions/attest-build-provenance`), CI runs `gh attestation verify` (GitHub-hosted runners only) and publishes the verified commit/repository/workflow bindings in signed [`provenance.json`](docs/autoupdate-and-provenance.md).
 - **Signed Kill-Switch (`revocations.json`, incident response)**:
   - Compromised or policy-violating versions can be revoked in [`revocations.json`](revocations.json), blocked at build time, and published as signed `revocations.json` alongside `index.json`. See [Revocations & Abuse Reporting](docs/revocations.md).
-- **Cold version sharding & external icons (`format: 2` ready)**:
-  - Once migrated to `format: 2`, `index.json` retains channel-assigned versions plus the newest `inlineVersionLimit` (default `1`), while full version histories are published as SHA-256-anchored shards (`../<mod-id>/versions.<sha8>.json`) under a dedicated per-mod metadata release `<mod-id>` (keeping `<mod-id>-<version>` releases strictly immutable), and icons are hosted as external release assets up to **256 KiB** (`../<latest-tag>/icon.<ext>`).
+- **Cold version sharding & external icons (`format: 2`)**:
+  - `index.json` retains channel-assigned versions plus the newest `inlineVersionLimit` (default `1`), while full version histories are published as SHA-256-anchored shards (`../<mod-id>/versions.<sha8>.json`) under a dedicated per-mod metadata release `<mod-id>` (keeping `<mod-id>-<version>` releases strictly immutable), and icons are hosted as external release assets up to **256 KiB** (`../<latest-tag>/icon.<ext>`).
 
 ## Submitting or Updating a Mod (Pull Request)
 
 1. Build and test your `.zip` mod archive using [`Everywhere.Modding.Sdk`](https://www.nuget.org/packages/Everywhere.Modding.Sdk).
-   - Ensure the package `mod.json` has a non-empty localized description, valid compatibility range, and if `icon` is set, keep the icon file **≤ 32 KiB** during the `format: 1` transition period (`format: 2` supports external icons up to **256 KiB**).
+   - Ensure the package `mod.json` has a non-empty localized description, valid compatibility range, and if `icon` is set, keep the icon file **≤ 256 KiB** (hosted as an external release asset in `format: 2`).
 2. Publish your `.zip` archive on an immutable `https://` release URL (for example your own GitHub Release) and compute its lowercase SHA-256 digest. *(Recommended: attach SLSA Build Provenance in your build workflow.)*
 3. Add or append to `mods/<your-mod-id>/mod.json` (keep safe historical versions in `versions[]` so users can roll back if needed):
 
