@@ -40,9 +40,21 @@ jobs:
       new_sha: ${{ steps.commit.outputs.new_sha }}
       used_app_token: ${{ steps.commit.outputs.used_app_token }}
     steps:
+      - name: Check autoupdate App credentials
+        id: app_creds
+        env:
+          APP_ID: ${{ secrets.AUTOUPDATE_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.AUTOUPDATE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Mint dedicated autoupdate App token
         id: app_token
-        if: ${{ secrets.AUTOUPDATE_APP_ID != '' && secrets.AUTOUPDATE_APP_PRIVATE_KEY != '' }}
+        if: steps.app_creds.outputs.enabled == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.AUTOUPDATE_APP_ID }}
