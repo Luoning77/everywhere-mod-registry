@@ -1,0 +1,182 @@
+[English](self-hosted-registry.md) | 简体中文
+
+# 自托管 Everywhere 模组源指南
+
+Everywhere 客户端支持直接添加任意 HTTPS 模组仓库（**模组 → 扩展源管理 → 添加源**）。采用自托管源时，你可以完全自主控制发布节奏、内部分发策略与 ECDSA P-256 签名，无需向 `Sylinko/everywhere-mod-registry` 提交 PR 审核。
+
+---
+
+## 1. 自托管源 vs 官方源对比
+
+| 维度 | 自托管模组源 | 官方模组源（`everywhere-mod-registry`） |
+| :--- | :--- | :--- |
+| **审核门槛** | 无 — 自行推送即可发布生效 | 需提 PR 审查并通过自动化校验 |
+| **用户发现方式** | 分享源 URL、README 一键订阅徽章或 GitHub Topics | Everywhere 客户端内置默认源 |
+| **签名机制** | 可选（首次添加自动 TOFU 钉扎公钥，或经未签名风险确认后添加） | 强制内置官方公钥验签 + GitHub/CNB 双源镜像 |
+| **构建工具** | 独立运行 `Everywhere.Modding.Sdk build-index` | 声明式 `mods/<id>/mod.json` + 仓库自动化脚本 |
+
+---
+
+## 2. 使用 `Everywhere.Modding.Sdk` 生成 `format: 2` 索引
+
+引用或下载 `Everywhere.Modding.Sdk`（`1.0.0-beta.4` 及以上版本），编写如下 `index-spec.json` 指向已打包的 `.zip` 产物：
+
+```json
+{
+  "format": 2,
+  "id": "alice.mods",
+  "title": {
+    "en": "Alice's Everywhere Mods",
+    "zh-Hans": "Alice 的 Everywhere 模组源"
+  },
+  "description": {
+    "en": "Community utilities and integrations.",
+    "zh-Hans": "社区实用工具与第三方集成。"
+  },
+  "mirrors": [],
+  "layout": "directory",
+  "inlineVersionLimit": 1,
+  "abuseReportUrl": "https://github.com/alice/everywhere-mods/issues/new?mod_id={modId}&version={version}",
+  "metadata": {
+    "categories": {
+      "utilities": {
+        "title": { "en": "Utilities", "zh-Hans": "实用工具" }
+      }
+    }
+  },
+  "packages": [
+    {
+      "path": "./artifacts/alice.helper-1.2.0.zip",
+      "category": "utilities",
+      "channels": ["stable"]
+    },
+    {
+      "path": "./artifacts/alice.helper-1.1.0.zip",
+      "category": "utilities"
+    }
+  ]
+}
+```
+
+`format: 2` 关键特性：
+- **`inlineVersionLimit`（默认 `1`）**：`index.json` 中仅保留各频道指向的版本及最新 `1` 个版本，完整历史自动拆分写入冷版本目录：`versions/<modId>.json`（`directory` 布局）或 `../<modId>/versions.<sha8>.json`（`release` 布局）。
+- **外置图标（上限 256 KiB）**：包内声明的图标（`.svg`、`.png`、`.jpg`、`.jpeg`、`.webp`）会自动导出为外置资源 `icons/<modId><ext>`（`directory` 布局）或 `../<latestTag>/icon<ext>`（`release` 布局）。
+
+### 为自建源启用签名（可选，推荐）
+
+配置 ECDSA P-256 密钥对后，用户添加你的源时可通过 **TOFU（首次信任）** 自动钉扎公钥、免除“未签名源”警告，并防止托管节点或 CDN 篡改产物：
+
+```bash
+# 1. 本地生成密钥对（只公开 .pub，.pem 私钥仅存入 CI Secrets）
+dotnet Everywhere.Modding.Sdk.dll keygen registry-signing.pem registry-signing.pub
+
+# 2. 构建并签名 ./site/index.json
+dotnet Everywhere.Modding.Sdk.dll build-index ./index-spec.json ./site/index.json ./registry-signing.pem
+
+# （若暂不启用签名，省略第三个私钥参数即可生成未签名索引）
+dotnet Everywhere.Modding.Sdk.dll build-index ./index-spec.json ./site/index.json
+```
+
+---
+
+## 3. 最小托管模板
+
+### 方案 A：GitHub Pages（`layout: "directory"`，最简单推荐）
+
+GitHub Pages 每次部署会原子级覆盖整个 `./site` 目录（包含 `index.json`、`packages/`、`icons/`、`details/` 与 `versions/`）：
+
+```yaml
+name: Publish Mod Repository (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      # 在此先打包模组并生成 layout: "directory" 的 index-spec.json ...
+      - name: Build and sign repository site
+        env:
+          SIGNING_PEM: ${{ secrets.MOD_INDEX_SIGNING_PRIVATE_KEY }}
+        run: |
+          SDK_DLL="$(find ~/.nuget/packages/everywhere.modding.sdk -name 'Everywhere.Modding.Sdk.dll' | sort -V | tail -n1)"
+          if [[ -n "$SIGNING_PEM" ]]; then
+            printf '%s\n' "$SIGNING_PEM" > signing.pem
+            dotnet "$SDK_DLL" build-index index-spec.json site/index.json signing.pem
+            rm -f signing.pem
+          else
+            dotnet "$SDK_DLL" build-index index-spec.json site/index.json
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+生成后的订阅地址即为 `https://<owner>.github.io/<repo>/index.json`。
+
+### 方案 B：GitHub Releases（`layout: "release"`）
+
+如果希望继续将 `.zip` 产物挂在 GitHub Releases：
+1. 在 `index-spec.json` 中设置 `"layout": "release"` 并为每个版本指定 `"releaseTag"`（不填则默认为 `<modId>-<version>`）。
+2. `build-index` 会输出：
+   - `site/index.json`
+   - `site/release-assets/<tag>/*`（图标、README、License，对应索引中的 `../<tag>/<asset>`）
+   - `site/release-assets/<modId>/versions.<sha8>.json`（冷分片，对应 `../<modId>/versions.<sha8>.json`）
+3. 发布脚本先将 `release-assets/<tag>/*` 与 `release-assets/<modId>/*` 上传到对应 Release，再替换 `index` Release 下的 `index.json`，最后清理 `<modId>` 下的旧 `versions.*.json` 文件即可。
+
+生成后的订阅地址为 `https://github.com/<owner>/<repo>/releases/download/index/index.json`。
+
+---
+
+## 4. 社区发现与一键订阅
+
+### GitHub Topics 约定
+
+自托管源无需向中心仓库登记，只需给 GitHub 仓库打上对应 Topic 即可方便用户检索发现：
+- **`everywhere-mod`**：单个模组源码仓库（[查看话题](https://github.com/topics/everywhere-mod)）
+- **`everywhere-mod-registry`**：自托管模组源索引仓库（[查看话题](https://github.com/topics/everywhere-mod-registry)）
+
+### 客户端一键订阅协议（`sylinko-everywhere://`）
+
+Everywhere 桌面客户端已支持直接通过协议链接唤起「添加扩展源」确认对话框：
+
+```text
+sylinko-everywhere://mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json&id=alice.mods
+```
+
+- 支持的查询参数：
+  - `url` *（必填）*：HTTPS 协议的 `index.json` 地址（出于安全考虑，拒绝本地路径与明文 `http://`）。
+  - `id` *（可选）*：建议的源标识符（小写字母/数字/`._-`）。
+  - `mirror` *（可选，可重复或用逗号分隔）*：镜像 `index.json` 的 HTTPS 地址。
+- **安全边界**：点击链接只会打开 Everywhere 主窗口并预填「添加扩展源」表单，**绝不会静默添加或自动信任未签名源**，必须由用户明确点击确认。
+
+### 网页跳转与 README 订阅徽章*（将在官网 `everywhere.sylinko.com` 上线）*
+
+由于 GitHub 会过滤 Markdown 中的非 `http(s)://` 自定义协议链接，等官网跳转服务上线后，可在仓库 README 中直接嵌入如下徽章：
+
+```markdown
+[![添加 Everywhere 模组源](https://everywhere.sylinko.com/mods/badge/source.svg?lang=zh)](https://everywhere.sylinko.com/mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json)
+```
+
+- 支持语言参数 `?lang=en` / `?lang=zh`。
+- 提示：在客户端点击「添加」前，请务必核对对话框中展示的实际 `https://` 源地址。

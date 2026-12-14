@@ -6,6 +6,7 @@ import {
   buildCnbAssetDownloadUrl,
   DEFAULT_CNB_API_BASE_URL,
   DEFAULT_CNB_WEB_BASE_URL,
+  deleteCnbReleaseAsset,
   downloadAnonymousAssetBytes,
   ensureCnbRelease,
   pushTagToCnb,
@@ -380,12 +381,12 @@ async function syncImmutableGitHubAsset({
   return { status: "uploaded", url: publicUrl };
 }
 
-async function replaceGitHubRollingIndex({
+async function replaceGitHubRollingAsset({
   githubApiBase,
   githubWebBase,
   repo,
   indexTag,
-  indexAsset,
+  asset,
   candidateBytes,
   githubToken,
   fetchImpl,
@@ -393,7 +394,7 @@ async function replaceGitHubRollingIndex({
   retryDelayMs,
 }) {
   if (!Buffer.isBuffer(candidateBytes)) {
-    throw new Error("replaceGitHubRollingIndex requires pre-validated candidateBytes Buffer.");
+    throw new Error(`replaceGitHubRollingAsset(${asset.name}) requires pre-validated candidateBytes Buffer.`);
   }
 
   const ghIndexRelease = await ensureGitHubRelease({
@@ -401,43 +402,43 @@ async function replaceGitHubRollingIndex({
     repo,
     tagName: indexTag,
     name: "Mod Registry Index",
-    body: "Rolling signed v1 mod repository index (`index.json`). Do not edit manually.",
+    body: "Rolling signed v1 mod repository index (`index.json`) and companion metadata. Do not edit manually.",
     prerelease: false,
     githubToken,
     fetchImpl,
   });
 
-  const ghIndexUrl = buildGitHubAssetDownloadUrl(githubWebBase, repo, indexTag, indexAsset.name);
-  const matching = (ghIndexRelease.assets ?? []).filter((item) => item.name === indexAsset.name);
+  const ghAssetUrl = buildGitHubAssetDownloadUrl(githubWebBase, repo, indexTag, asset.name);
+  const matching = (ghIndexRelease.assets ?? []).filter((item) => item.name === asset.name);
   const completedExisting = matching.find((item) => !isStarterGitHubAsset(item));
   const starterAssets = matching.filter((item) => isStarterGitHubAsset(item));
 
-  // Back up completed live index bytes before any remote mutation so delete/upload/verify
+  // Back up completed live asset bytes before any remote mutation so delete/upload/verify
   // failures (including ambiguous DELETE transport errors) can safely restore it.
-  let previousIndexBytes = null;
-  let previousIndexSha = null;
+  let previousAssetBytes = null;
+  let previousAssetSha = null;
   if (completedExisting) {
-    const backupUrl = completedExisting.browser_download_url || ghIndexUrl;
+    const backupUrl = completedExisting.browser_download_url || ghAssetUrl;
     const backup = await downloadAnonymousAssetBytes(backupUrl, {
       expectedSize: Number(completedExisting.size) > 0 ? Number(completedExisting.size) : undefined,
       fetchImpl,
       allowLocalhostHttp,
     });
     if (!backup.ok) {
-      throw new Error(`Failed backing up current live GitHub index.json before cutover: ${backup.reason}`);
+      throw new Error(`Failed backing up current live GitHub ${asset.name} before cutover: ${backup.reason}`);
     }
-    previousIndexBytes = backup.bytes;
-    previousIndexSha = backup.sha256;
+    previousAssetBytes = backup.bytes;
+    previousAssetSha = backup.sha256;
     console.log(
-      `Backed up live GitHub index.json (${previousIndexBytes.byteLength} bytes, sha256:${previousIndexSha.slice(0, 12)}...).`,
+      `Backed up live GitHub ${asset.name} (${previousAssetBytes.byteLength} bytes, sha256:${previousAssetSha.slice(0, 12)}...).`,
     );
 
     if (
-      previousIndexSha === indexAsset.sha256
-      && previousIndexBytes.byteLength === indexAsset.size
+      previousAssetSha === asset.sha256
+      && previousAssetBytes.byteLength === asset.size
       && starterAssets.length === 0
     ) {
-      return ghIndexUrl;
+      return ghAssetUrl;
     }
   }
 
@@ -447,7 +448,7 @@ async function replaceGitHubRollingIndex({
         githubApiBase,
         repo,
         assetId: completedExisting.id,
-        assetName: indexAsset.name,
+        assetName: asset.name,
         githubToken,
         fetchImpl,
       });
@@ -468,19 +469,19 @@ async function replaceGitHubRollingIndex({
       repo,
       release: ghIndexRelease,
       tagName: indexTag,
-      assetName: indexAsset.name,
-      contentType: indexAsset.contentType,
+      assetName: asset.name,
+      contentType: asset.contentType,
       bytes: candidateBytes,
-      expectedSha256: indexAsset.sha256,
-      publicUrl: ghIndexUrl,
+      expectedSha256: asset.sha256,
+      publicUrl: ghAssetUrl,
       githubToken,
       fetchImpl,
       allowLocalhostHttp,
       retryDelayMs,
     });
   } catch (cutoverError) {
-    if (previousIndexBytes) {
-      console.error(`GitHub index cutover failed (${cutoverError.message}); inspecting remote state for rollback...`);
+    if (previousAssetBytes) {
+      console.error(`GitHub ${asset.name} cutover failed (${cutoverError.message}); inspecting remote state for rollback...`);
       try {
         const latestRelease = await fetchGitHubReleaseByTag({
           githubApiBase,
@@ -489,7 +490,7 @@ async function replaceGitHubRollingIndex({
           githubToken,
           fetchImpl,
         });
-        const residuals = (latestRelease?.assets ?? []).filter((item) => item.name === indexAsset.name);
+        const residuals = (latestRelease?.assets ?? []).filter((item) => item.name === asset.name);
         const residualStarters = residuals.filter((item) => isStarterGitHubAsset(item));
         if (residualStarters.length > 0) {
           await deleteStarterGitHubAssets({
@@ -505,21 +506,21 @@ async function replaceGitHubRollingIndex({
         const completedResidual = residuals.find((item) => !isStarterGitHubAsset(item));
         let needsRestore = true;
         if (completedResidual) {
-          const intactCheck = await verifyAnonymousAssetSha256(ghIndexUrl, {
-            expectedSha256: previousIndexSha,
-            expectedSize: previousIndexBytes.byteLength,
+          const intactCheck = await verifyAnonymousAssetSha256(ghAssetUrl, {
+            expectedSha256: previousAssetSha,
+            expectedSize: previousAssetBytes.byteLength,
             fetchImpl,
             allowLocalhostHttp,
           });
           if (intactCheck.ok) {
             needsRestore = false;
-            console.error(`Previous GitHub index.json is still intact remotely (sha256:${previousIndexSha}); skipping re-upload.`);
+            console.error(`Previous GitHub ${asset.name} is still intact remotely (sha256:${previousAssetSha}); skipping re-upload.`);
           } else {
             await deleteGitHubAsset({
               githubApiBase,
               repo,
               assetId: completedResidual.id,
-              assetName: indexAsset.name,
+              assetName: asset.name,
               githubToken,
               fetchImpl,
             });
@@ -532,20 +533,20 @@ async function replaceGitHubRollingIndex({
             repo,
             release: latestRelease || ghIndexRelease,
             tagName: indexTag,
-            assetName: indexAsset.name,
-            contentType: indexAsset.contentType,
-            bytes: previousIndexBytes,
-            expectedSha256: previousIndexSha,
-            publicUrl: ghIndexUrl,
+            assetName: asset.name,
+            contentType: asset.contentType,
+            bytes: previousAssetBytes,
+            expectedSha256: previousAssetSha,
+            publicUrl: ghAssetUrl,
             githubToken,
             fetchImpl,
             allowLocalhostHttp,
             retryDelayMs,
           });
-          console.error(`Rollback succeeded: restored previous GitHub index.json (sha256:${previousIndexSha}).`);
+          console.error(`Rollback succeeded: restored previous GitHub ${asset.name} (sha256:${previousAssetSha}).`);
         }
       } catch (rollbackError) {
-        console.error(`CRITICAL: Failed restoring previous GitHub index.json: ${rollbackError.message}`);
+        console.error(`CRITICAL: Failed restoring previous GitHub ${asset.name}: ${rollbackError.message}`);
       }
     } else {
       try {
@@ -557,7 +558,7 @@ async function replaceGitHubRollingIndex({
           fetchImpl,
         });
         const residualStarters = (latestRelease?.assets ?? []).filter(
-          (item) => item.name === indexAsset.name && isStarterGitHubAsset(item),
+          (item) => item.name === asset.name && isStarterGitHubAsset(item),
         );
         if (residualStarters.length > 0) {
           await deleteStarterGitHubAssets({
@@ -576,7 +577,20 @@ async function replaceGitHubRollingIndex({
     throw cutoverError;
   }
 
-  return ghIndexUrl;
+  return ghAssetUrl;
+}
+
+function loadAndVerifyCandidateJsonAsset(asset, label) {
+  if (!asset?.path || !fs.existsSync(asset.path)) {
+    throw new Error(`Candidate ${label} not found: ${asset?.path}`);
+  }
+  const bytes = fs.readFileSync(asset.path);
+  const localSha = crypto.createHash("sha256").update(bytes).digest("hex");
+  if (localSha !== asset.sha256 || bytes.byteLength !== asset.size) {
+    throw new Error(`Candidate ${label} digest or size does not match publish-plan.json.`);
+  }
+  JSON.parse(bytes.toString("utf8"));
+  return bytes;
 }
 
 export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}) {
@@ -605,16 +619,13 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     throw new Error("CNB_TOKEN is required unless --skip-cnb is set.");
   }
 
-  // Validate candidate index locally before mutating any remote releases.
-  if (!plan.index?.path || !fs.existsSync(plan.index.path)) {
-    throw new Error(`Candidate index.json not found: ${plan.index?.path}`);
-  }
-  const indexBytes = fs.readFileSync(plan.index.path);
-  const localIndexSha = crypto.createHash("sha256").update(indexBytes).digest("hex");
-  if (localIndexSha !== plan.index.sha256 || indexBytes.byteLength !== plan.index.size) {
-    throw new Error("Candidate index.json digest or size does not match publish-plan.json.");
-  }
-  JSON.parse(indexBytes.toString("utf8"));
+  // Validate candidate index and companion JSON assets locally before mutating any remote releases.
+  const indexBytes = loadAndVerifyCandidateJsonAsset(plan.index, "index.json");
+  const companionAssets = Array.isArray(plan.companions) ? plan.companions : [];
+  const validatedCompanions = companionAssets.map((asset) => ({
+    asset,
+    bytes: loadAndVerifyCandidateJsonAsset(asset, asset?.name || "companion"),
+  }));
 
   // Phase 1: Ensure every immutable version release asset (ZIP + docs) exists AND passes
   // full anonymous SHA-256 verification on BOTH GitHub and CNB BEFORE updating index.json.
@@ -683,10 +694,81 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     }
   }
 
-  // Phase 2: Sequential cutover of rolling `index` release (`index.json`).
-  // All new version assets are already verified live on both mirrors.
-  // Update CNB first (in-place overwrite without pre-delete), then update GitHub with
-  // automatic backup/restore of the previous GitHub index.json on failure.
+  // Phase 1.5: Publish hash-anchored cold metadata shards (`<modId>` release) BEFORE `index.json`
+  // cutover so index.json references resolve cleanly on both mirrors immediately on activation.
+  const publishedMetaReleases = [];
+  for (const metaRel of plan.metadataReleases ?? []) {
+    console.log(`Syncing per-mod metadata release '${metaRel.tag}'...`);
+    const ghMetaRelease = await ensureGitHubRelease({
+      githubApiBase,
+      repo: plan.githubRepo,
+      tagName: metaRel.tag,
+      name: `${metaRel.modId} metadata`,
+      body: `Cold version catalog shards for \`${metaRel.modId}\`. Managed automatically; do not edit manually.`,
+      prerelease: false,
+      githubToken,
+      fetchImpl,
+    });
+
+    for (const asset of metaRel.assets ?? []) {
+      const ghRes = await syncImmutableGitHubAsset({
+        githubApiBase,
+        githubWebBase,
+        repo: plan.githubRepo,
+        release: ghMetaRelease,
+        tagName: metaRel.tag,
+        asset,
+        githubToken,
+        fetchImpl,
+        allowLocalhostHttp,
+      });
+      console.log(`  [GitHub] ${asset.name}: ${ghRes.status}`);
+    }
+
+    let cnbMetaRelease = null;
+    if (!options.skipCnb) {
+      pushTagFn({ tagName: metaRel.tag, cnbRepo: plan.cnbRepo, cnbToken });
+      cnbMetaRelease = await ensureCnbRelease({
+        tagName: metaRel.tag,
+        name: `${metaRel.modId} metadata`,
+        body: `Cold version catalog shards for \`${metaRel.modId}\`. Managed automatically; do not edit manually.`,
+        prerelease: false,
+        cnbRepo: plan.cnbRepo,
+        cnbToken,
+        apiBaseUrl: cnbApiBase,
+        fetchImpl,
+      });
+
+      for (const asset of metaRel.assets ?? []) {
+        const cnbRes = await uploadAssetToCnbRelease({
+          cnbReleaseId: cnbMetaRelease.id,
+          tagName: metaRel.tag,
+          assetName: asset.name,
+          filePath: asset.path,
+          size: asset.size,
+          sha256: asset.sha256,
+          contentType: asset.contentType,
+          overwrite: false,
+          cnbRepo: plan.cnbRepo,
+          cnbToken,
+          apiBaseUrl: cnbApiBase,
+          webBaseUrl: cnbWebBase,
+          existingAssets: cnbMetaRelease.assets ?? [],
+          fetchImpl,
+          allowLocalhostHttp,
+          retryDelayMs,
+        });
+        console.log(`  [CNB]    ${asset.name}: ${cnbRes.status}`);
+      }
+    }
+
+    publishedMetaReleases.push({ metaRel, ghMetaRelease, cnbMetaRelease });
+  }
+
+  // Phase 2: Sequential cutover of rolling `index` release (`revocations.json`, `provenance.json`, `index.json`).
+  // All new version assets and cold shards are already verified live on both mirrors.
+  // Publish companion metadata before `index.json`, updating CNB first (in-place overwrite)
+  // and then GitHub with automatic backup/restore of each asset on failure.
   const indexTag = plan.indexReleaseTag || "index";
   console.log(`Updating rolling index release '${indexTag}'...`);
 
@@ -695,13 +777,40 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     const cnbIndexRelease = await ensureCnbRelease({
       tagName: indexTag,
       name: "Mod Registry Index",
-      body: "Rolling signed v1 mod repository index (`index.json`). Do not edit manually.",
+      body: "Rolling signed v1 mod repository index (`index.json`) and companion metadata. Do not edit manually.",
       prerelease: false,
       cnbRepo: plan.cnbRepo,
       cnbToken,
       apiBaseUrl: cnbApiBase,
       fetchImpl,
     });
+
+    for (const { asset } of validatedCompanions) {
+      await uploadAssetToCnbRelease({
+        cnbReleaseId: cnbIndexRelease.id,
+        tagName: indexTag,
+        assetName: asset.name,
+        filePath: asset.path,
+        size: asset.size,
+        sha256: asset.sha256,
+        contentType: asset.contentType,
+        overwrite: true,
+        cnbRepo: plan.cnbRepo,
+        cnbToken,
+        apiBaseUrl: cnbApiBase,
+        webBaseUrl: cnbWebBase,
+        existingAssets: cnbIndexRelease.assets ?? [],
+        fetchImpl,
+        allowLocalhostHttp,
+        retryDelayMs,
+      });
+
+      const cnbCompanionUrl = buildCnbAssetDownloadUrl(indexTag, asset.name, {
+        webBaseUrl: cnbWebBase,
+        cnbRepo: plan.cnbRepo,
+      });
+      console.log(`Verified CNB ${asset.name}: ${cnbCompanionUrl}`);
+    }
 
     await uploadAssetToCnbRelease({
       cnbReleaseId: cnbIndexRelease.id,
@@ -729,12 +838,28 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     console.log(`Verified CNB index: ${cnbIndexUrl}`);
   }
 
-  const ghIndexUrl = await replaceGitHubRollingIndex({
+  for (const { asset, bytes } of validatedCompanions) {
+    const ghCompanionUrl = await replaceGitHubRollingAsset({
+      githubApiBase,
+      githubWebBase,
+      repo: plan.githubRepo,
+      indexTag,
+      asset,
+      candidateBytes: bytes,
+      githubToken,
+      fetchImpl,
+      allowLocalhostHttp,
+      retryDelayMs,
+    });
+    console.log(`Verified GitHub ${asset.name}: ${ghCompanionUrl}`);
+  }
+
+  const ghIndexUrl = await replaceGitHubRollingAsset({
     githubApiBase,
     githubWebBase,
     repo: plan.githubRepo,
     indexTag,
-    indexAsset: plan.index,
+    asset: plan.index,
     candidateBytes: indexBytes,
     githubToken,
     fetchImpl,
@@ -742,6 +867,62 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     retryDelayMs,
   });
   console.log(`Verified GitHub index: ${ghIndexUrl}`);
+
+  // Phase 3: Post-cutover cleanup of superseded cold shard files on GitHub and CNB metadata releases.
+  // Cleanup happens after index.json cutover succeeded, so failures emit warnings without failing the publish.
+  for (const { metaRel, ghMetaRelease, cnbMetaRelease } of publishedMetaReleases) {
+    const prunePrefixes = Array.isArray(metaRel.prunePrefixes) ? metaRel.prunePrefixes : [];
+    if (prunePrefixes.length === 0) continue;
+
+    const currentNames = new Set((metaRel.assets ?? []).map((item) => item.name));
+    const staleAssets = (ghMetaRelease.assets ?? []).filter(
+      (item) =>
+        !currentNames.has(item.name)
+        && prunePrefixes.some((prefix) => typeof item.name === "string" && item.name.startsWith(prefix)),
+    );
+
+    for (const stale of staleAssets) {
+      try {
+        await deleteGitHubAsset({
+          githubApiBase,
+          repo: plan.githubRepo,
+          assetId: stale.id,
+          assetName: stale.name,
+          githubToken,
+          fetchImpl,
+        });
+        console.log(`  [GitHub] Pruned superseded shard '${stale.name}' from '${metaRel.tag}'.`);
+      } catch (error) {
+        console.warn(`  [GitHub] Warning: failed pruning superseded shard '${stale.name}' from '${metaRel.tag}': ${error.message}`);
+      }
+    }
+
+    if (cnbMetaRelease?.id) {
+      const staleCnbAssets = (cnbMetaRelease.assets ?? []).filter(
+        (item) =>
+          item?.id
+          && !currentNames.has(item.name)
+          && prunePrefixes.some((prefix) => typeof item.name === "string" && item.name.startsWith(prefix)),
+      );
+
+      for (const stale of staleCnbAssets) {
+        try {
+          await deleteCnbReleaseAsset({
+            cnbReleaseId: cnbMetaRelease.id,
+            assetId: stale.id,
+            assetName: stale.name,
+            cnbRepo: plan.cnbRepo,
+            cnbToken,
+            apiBaseUrl: cnbApiBase,
+            fetchImpl,
+          });
+          console.log(`  [CNB]    Pruned superseded shard '${stale.name}' from '${metaRel.tag}'.`);
+        } catch (error) {
+          console.warn(`  [CNB]    Warning: failed pruning superseded shard '${stale.name}' from '${metaRel.tag}': ${error.message}`);
+        }
+      }
+    }
+  }
 }
 
 const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

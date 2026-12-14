@@ -1,0 +1,52 @@
+name: "Request Trusted Autoupdate"
+description: "Request Scoop-style automated release syncing for an already-published official registry mod."
+title: "[Autoupdate]: <mod-id>"
+labels: ["autoupdate-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Trusted Autoupdate allows the registry bot to poll your GitHub Releases and publish new versions without manual PRs. See the [Trusted Autoupdate & SLSA Build Provenance Guide](https://github.com/Sylinko/everywhere-mod-registry/blob/main/docs/autoupdate-and-provenance.md) for full requirements.
+  - type: input
+    id: mod_id
+    attributes:
+      label: "Mod ID"
+      description: "Must already be published under mods/<mod-id>/mod.json."
+      placeholder: "e.g. io.github.alice.outlook"
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: "GitHub Repository"
+      description: "Public GitHub repository in owner/repo format."
+      placeholder: "e.g. Alice/EverywhereMod-Outlook"
+    validations:
+      required: true
+  - type: input
+    id: workflow
+    attributes:
+      label: "Signer Workflow Path"
+      description: "Relative workflow path producing SLSA Build Provenance attestations."
+      placeholder: ".github/workflows/build-release.yml"
+    validations:
+      required: true
+  - type: input
+    id: asset_pattern
+    attributes:
+      label: "Release Asset Regex"
+      description: "Regex matching the .zip asset name (optional capture group 1 for version)."
+      placeholder: "^io\\.github\\.alice\\.outlook-([0-9.]+)\\.zip$"
+    validations:
+      required: true
+  - type: checkboxes
+    id: eligibility
+    attributes:
+      label: "Eligibility Checklist"
+      options:
+        - label: "The mod is already published in this registry with a clean release history."
+          required: true
+        - label: "The package is built publicly on GitHub-hosted runners and generates SLSA Build Provenance via `actions/attest-build-provenance`."
+          required: true
+        - label: "The mod complies with the Everywhere Mod Ecosystem and Acceptable Use Policy."
+          required: true

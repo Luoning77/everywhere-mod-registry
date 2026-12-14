@@ -377,6 +377,31 @@ export async function uploadAssetToCnbRelease({
   return { status: "uploaded", url: expectedUrl };
 }
 
+export async function deleteCnbReleaseAsset({
+  cnbReleaseId,
+  assetId,
+  assetName,
+  cnbRepo = DEFAULT_CNB_REPO,
+  cnbToken,
+  apiBaseUrl = DEFAULT_CNB_API_BASE_URL,
+  fetchImpl = fetch,
+}) {
+  const normalizedApiBase = apiBaseUrl.replace(/\/+$/, "");
+  const normalizedRepo = cnbRepo.replace(/^\/+|\/+$/g, "");
+  const url = `${normalizedApiBase}/${normalizedRepo}/-/releases/${encodeURIComponent(cnbReleaseId)}/assets/${encodeURIComponent(assetId)}`;
+  const response = await fetchImpl(url, {
+    method: "DELETE",
+    headers: buildCnbApiHeaders(cnbToken),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  if (!response.ok && response.status !== 404) {
+    const text = await response.text();
+    throw new Error(`Failed deleting CNB asset '${assetName}' (${response.status}): ${text}`);
+  }
+  await response.body?.cancel?.().catch(() => {});
+}
+
 function isTransientVerificationFailure(result) {
   if (!result || result.ok) return false;
   if (typeof result.status === "number") {

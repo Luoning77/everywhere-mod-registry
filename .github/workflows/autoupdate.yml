@@ -1,0 +1,180 @@
+name: Autoupdate Trusted Mods
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      mod_id:
+        description: 'Optional single mod ID to check (leave empty for all autoupdate-enabled mods)'
+        required: false
+        default: ''
+        type: string
+      ignore_cooldown:
+        description: 'Bypass global release cooldown window'
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: 'Check updates without committing or publishing'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: registry-autoupdate
+  cancel-in-progress: false
+
+jobs:
+  check-and-update:
+    name: Check upstream releases and commit manifest updates
+    runs-on: ubuntu-24.04
+    environment: registry-autoupdate
+    permissions:
+      contents: write
+    outputs:
+      updated: ${{ steps.commit.outputs.updated }}
+      new_sha: ${{ steps.commit.outputs.new_sha }}
+      used_app_token: ${{ steps.commit.outputs.used_app_token }}
+    steps:
+      - name: Mint dedicated autoupdate App token
+        id: app_token
+        if: ${{ secrets.AUTOUPDATE_APP_ID != '' && secrets.AUTOUPDATE_APP_PRIVATE_KEY != '' }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AUTOUPDATE_APP_ID }}
+          private-key: ${{ secrets.AUTOUPDATE_APP_PRIVATE_KEY }}
+
+      - name: Checkout main branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app_token.outputs.token || github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Cache SDK and verified packages
+        uses: actions/cache@v6
+        with:
+          path: .cache
+          key: registry-cache-${{ runner.os }}-${{ hashFiles('registry.json', 'revocations.json', 'mods/**/mod.json') }}
+          restore-keys: |
+            registry-cache-${{ runner.os }}-
+
+      - name: Check upstream releases
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          MOD_ID: ${{ inputs.mod_id || '' }}
+          IGNORE_COOLDOWN: ${{ inputs.ignore_cooldown || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(--summary "$GITHUB_STEP_SUMMARY" --output-json dist/autoupdate-result.json)
+          if [[ -n "$MOD_ID" ]]; then
+            args+=(--mod "$MOD_ID")
+          fi
+          if [[ "$IGNORE_COOLDOWN" == "true" ]]; then
+            args+=(--ignore-cooldown)
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          node scripts/autoupdate.mjs "${args[@]}"
+
+      - name: Validate and push manifest updates
+        id: commit
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          USED_APP_TOKEN: ${{ steps.app_token.outputs.token != '' && 'true' || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" == "true" ]] || [[ -z "$(git status --porcelain mods/)" ]]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "new_sha=" >> "$GITHUB_OUTPUT"
+            echo "used_app_token=$USED_APP_TOKEN" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Hard diff guard: autoupdate may only modify existing/updated mods/*/mod.json manifests
+          # and must never touch workflows, scripts, schemas, registry.json, revocations.json, or autoupdate blocks.
+          node <<'EOF'
+            const { execFileSync } = require("node:child_process");
+            const fs = require("node:fs");
+            const statusOut = execFileSync(
+              "git",
+              ["status", "--porcelain", "--untracked-files=all"],
+              { encoding: "utf8" },
+            );
+            const changedPaths = statusOut
+              .split(/\r?\n/)
+              .filter(Boolean)
+              .map((line) => line.slice(3).trim())
+              .filter((p) => !p.startsWith("dist/") && !p.startsWith(".cache/"));
+
+            if (changedPaths.length === 0) {
+              console.error("No eligible mod manifest changes found.");
+              process.exit(1);
+            }
+
+            const allowedPattern = /^mods\/[a-z0-9][a-z0-9._-]*\/mod\.json$/;
+            for (const filePath of changedPaths) {
+              if (!allowedPattern.test(filePath)) {
+                console.error(`Refusing autoupdate push: disallowed path modified: ${filePath}`);
+                process.exit(1);
+              }
+              const current = JSON.parse(fs.readFileSync(filePath, "utf8"));
+              let previous;
+              try {
+                previous = JSON.parse(execFileSync("git", ["show", `HEAD:${filePath}`], { encoding: "utf8" }));
+              } catch {
+                console.error(`Refusing autoupdate push: new mod manifest '${filePath}' is not allowed in autoupdate.`);
+                process.exit(1);
+              }
+              if (JSON.stringify(current.autoupdate ?? null) !== JSON.stringify(previous.autoupdate ?? null)) {
+                console.error(`Refusing autoupdate push: autoupdate block mutated in '${filePath}'.`);
+                process.exit(1);
+              }
+            }
+          EOF
+
+          node scripts/build-registry.mjs \
+            --output dist \
+            --verify-provenance \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+          COMMIT_MSG="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync("dist/autoupdate-result.json", "utf8")); console.log(r.commitMessage || "chore(autoupdate): update mod manifests");')"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mods/*/mod.json
+          git commit -m "$COMMIT_MSG"
+          git pull --rebase origin main
+          git push origin main
+
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+          echo "new_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "used_app_token=$USED_APP_TOKEN" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Sign and publish updated registry
+    needs: check-and-update
+    # An App token push to main automatically triggers publish.yml via on: push;
+    # only invoke workflow_call directly when falling back to GITHUB_TOKEN (which does not trigger workflows).
+    if: needs.check-and-update.outputs.updated == 'true' && needs.check-and-update.outputs.used_app_token != 'true'
+    uses: ./.github/workflows/publish.yml
+    with:
+      ref: ${{ needs.check-and-update.outputs.new_sha }}
+    secrets: inherit

@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Run registry script unit tests
+        run: node --test tests/registry.test.mjs
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v6
         with:
@@ -35,12 +38,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache
-          key: registry-cache-${{ runner.os }}-${{ hashFiles('registry.json', 'mods/**/mod.json') }}
+          key: registry-cache-${{ runner.os }}-${{ hashFiles('registry.json', 'revocations.json', 'mods/**/mod.json') }}
           restore-keys: |
             registry-cache-${{ runner.os }}-
 
       - name: Build and validate unsigned index
-        run: node scripts/build-registry.mjs --output dist --summary "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/build-registry.mjs --output dist --verify-provenance --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload unsigned validation artifact
         uses: actions/upload-artifact@v7
@@ -48,5 +53,7 @@ jobs:
           name: unsigned-index-preview
           path: |
             dist/site/index.json
+            dist/site/revocations.json
+            dist/site/provenance.json
             dist/publish-plan.json
           if-no-files-found: error

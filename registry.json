@@ -17,6 +17,12 @@
   "mirrors": [
     "https://cnb.cool/sylinko/everywhere-mod-registry/-/releases/download/index/index.json"
   ],
+  "inlineVersionLimit": 1,
+  "abuseReportUrl": "https://github.com/Sylinko/everywhere-mod-registry/issues/new?template=report-abuse.yml&mod_id={modId}&version={version}&source_url={sourceUrl}",
+  "autoupdate": {
+    "cooldownMinutes": 60,
+    "maxRetainedVersions": 10
+  },
   "metadata": {
     "categories": {
       "ai-providers": {

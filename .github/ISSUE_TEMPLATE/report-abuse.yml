@@ -1,0 +1,56 @@
+name: "Report Abuse or Security Issue"
+description: "Report malicious behavior, policy violations, credential theft, or trademark abuse in an official registry mod."
+title: "[Abuse / Security]: <mod-id>"
+labels: ["security", "abuse-report", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping keep the Everywhere Mod Registry safe. See [Revocations & Abuse Reporting](https://github.com/Sylinko/everywhere-mod-registry/blob/main/docs/revocations.md) for how reports are handled.
+        - **Confidentiality Notice**: If your report involves an active credential leak, zero-day exploit, or sensitive payload you should not publish yet, please submit a [Private Security Advisory](https://github.com/Sylinko/everywhere-mod-registry/security/advisories/new) or email `contact@sylinko.com` instead.
+  - type: input
+    id: mod_id
+    attributes:
+      label: "Mod ID"
+      description: "Exact lowercase Mod ID listed in the official registry."
+      placeholder: "e.g. acme.example-mod"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Affected Version(s)"
+      description: "Specific version(s) or 'all' if every version is affected."
+      placeholder: "e.g. 1.0.8 or all"
+    validations:
+      required: false
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Issue Category"
+      options:
+        - "Malware / Trojan / Undeclared Payload"
+        - "Credential, Token, or Privacy Exfiltration"
+        - "Host Tampering / Auth or Billing Bypass"
+        - "Trademark / Impersonation / Copyright Violation"
+        - "Other Policy Violation or Abuse"
+    validations:
+      required: true
+  - type: input
+    id: source_url
+    attributes:
+      label: "Mod Source / Package URL"
+      description: "Optional upstream repository, release URL, or SHA-256 digest."
+      placeholder: "https://github.com/..."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Evidence & Reproduction Details"
+      description: "Describe what you observed, affected files or network calls, and any reproduction steps."
+      placeholder: |
+        - Observed behavior:
+        - Reproduction steps or technical evidence:
+    validations:
+      required: true

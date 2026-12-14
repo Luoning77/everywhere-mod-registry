@@ -18,7 +18,7 @@
   ],
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "const": 1 },
+    "format": { "enum": [1, 2] },
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
@@ -51,6 +51,29 @@
         "type": "string",
         "format": "uri",
         "pattern": "^https://"
+      }
+    },
+    "inlineVersionLimit": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "abuseReportUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "autoupdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cooldownMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxRetainedVersions": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "metadata": {
