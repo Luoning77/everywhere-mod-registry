@@ -31,7 +31,7 @@ GitHub **Artifact Attestations**（基于 Sigstore + SLSA Build Provenance v1）
 
 ## 2. 贡献者如何开启 SLSA 构建溯源
 
-对于**公开（Public）** GitHub 仓库，GitHub Artifact Attestations **完全免费**且无需配置任何密钥。只需在**实际执行编译和打包 `.zip` 的同一个 Job** 中添加 `id-token: write` 和 `attestations: write` 权限并调用 `actions/attest-build-provenance@v2`：
+对于**公开（Public）** GitHub 仓库，GitHub Artifact Attestations **完全免费**且无需配置任何密钥。只需在**实际执行编译和打包 `.zip` 的同一个 Job** 中添加 `id-token: write` 和 `attestations: write` 权限并调用 `actions/attest-build-provenance@v4`：
 
 ```yaml
 jobs:
@@ -42,7 +42,7 @@ jobs:
       id-token: write       # 签发 Sigstore OIDC 短期凭证
       attestations: write   # 写入构建溯源证明
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -51,12 +51,12 @@ jobs:
         run: dotnet build -c Release -t:EverywherePack
 
       - name: Attest mod package provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'bin/Release/**/*.zip'
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-package
           path: bin/Release/**/*.zip

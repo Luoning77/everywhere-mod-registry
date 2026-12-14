@@ -31,7 +31,7 @@ GitHub **Artifact Attestations** (powered by Sigstore + SLSA Build Provenance v1
 
 ## 2. How Contributors Enable SLSA Provenance
 
-For **public** GitHub repositories, GitHub Artifact Attestations are **free** and require no secrets. Add the `id-token: write` and `attestations: write` permissions and invoke `actions/attest-build-provenance@v2` **inside the same job that compiles and packs the `.zip`**:
+For **public** GitHub repositories, GitHub Artifact Attestations are **free** and require no secrets. Add the `id-token: write` and `attestations: write` permissions and invoke `actions/attest-build-provenance@v4` **inside the same job that compiles and packs the `.zip`**:
 
 ```yaml
 jobs:
@@ -42,7 +42,7 @@ jobs:
       id-token: write       # Required for Sigstore OIDC token
       attestations: write   # Required to publish provenance bundle
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -51,12 +51,12 @@ jobs:
         run: dotnet build -c Release -t:EverywherePack
 
       - name: Attest mod package provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'bin/Release/**/*.zip'
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-package
           path: bin/Release/**/*.zip
