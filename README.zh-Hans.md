@@ -18,7 +18,7 @@
    - **默认方式**：每次发版提 PR，CI 校验格式、哈希与可选 SLSA 溯源，由维护者审核合入。
    - **可选：可信自动更新（Scoop 模式）**：满足更严格准入门槛（例如使用 GitHub Actions 公开构建并生成 SLSA Build Provenance）的成熟模组，可申请启用 `.github/workflows/autoupdate.yml` 定时自动同步，无需每次提 PR。详见 [自动更新与 SLSA 构建溯源指南](docs/autoupdate-and-provenance.zh-Hans.md)。
 3. **托管源码提交（`Sylinko/everywhere-mods`）**
-   - 将源码提交至 [`Sylinko/everywhere-mods`](https://github.com/Sylinko/everywhere-mods) 的 `mods/community/<mod-id>/` 目录，由 Sylinko CI 统一构建、测试、打包并自动向本仓库发起更新 PR。
+   - 将源码提交至 [`Sylinko/everywhere-mods`](https://github.com/Sylinko/everywhere-mods) 的 `community-mods/<mod-id>/` 目录，由 Sylinko CI 统一构建、测试、打包并自动向本仓库发起更新 PR。
 
 ## 架构与供应链信任模型
 

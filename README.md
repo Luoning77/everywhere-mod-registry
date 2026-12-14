@@ -18,7 +18,7 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
    - **Standard path**: Open a PR for each new version (CI verifies archive integrity, SDK rules, and optional SLSA provenance; maintainers merge).
    - **Optional Trusted Autoupdate (Scoop-style)**: Established mods that meet stricter eligibility criteria (including public GitHub Actions builds with SLSA Build Provenance) can opt into automated polling via `.github/workflows/autoupdate.yml`, eliminating per-release PRs. See [Autoupdate & SLSA Provenance](docs/autoupdate-and-provenance.md).
 3. **Managed Source Hosting (`Sylinko/everywhere-mods`)**
-   - Submit source code under `mods/community/<mod-id>/` in [`Sylinko/everywhere-mods`](https://github.com/Sylinko/everywhere-mods); Sylinko CI builds, tests, packages, and opens the registry update PR automatically.
+   - Submit source code under `community-mods/<mod-id>/` in [`Sylinko/everywhere-mods`](https://github.com/Sylinko/everywhere-mods); Sylinko CI builds, tests, packages, and opens the registry update PR automatically.
 
 ## Architecture & Supply-Chain Trust Model
 
