@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/mod.schema.json",
+  "id": "luoning.grok-oauth",
+  "category": "ai-providers",
+  "keywords": ["grok", "xai", "oauth", "supergrok"],
+  "versions": [
+    {
+      "version": "26.12.6+94ef24e",
+      "sourceUrl": "https://github.com/Luoning77/grok-oauth-for-everywhere/releases/download/v26.12.6/luoning.grok-oauth-26.12.6.zip",
+      "sha256": "12b436cedfcab47350420b122c2938c4592f6d600d98f160875701efb35bc794",
+      "publishedAt": 1797217968,
+      "channels": ["stable"]
+    }
+  ]
+}
