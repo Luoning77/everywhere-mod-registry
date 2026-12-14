@@ -8,6 +8,14 @@
     "calendar",
     "microsoft"
   ],
+  "autoupdate": {
+    "provider": "github-release",
+    "repo": "Requiem-OvO/EverywhereMod-Outlook",
+    "assetPattern": "^io\\.github\\.requiem-ovo\\.outlook-(.+)\\.zip$",
+    "workflow": ".github/workflows/build-release.yml",
+    "channel": "stable",
+    "includePrerelease": false
+  },
   "versions": [
     {
       "version": "1.0.8",
