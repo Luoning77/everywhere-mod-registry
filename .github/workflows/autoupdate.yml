@@ -87,7 +87,7 @@ jobs:
 
       - name: Check upstream releases
         env:
-          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
           MOD_ID: ${{ inputs.mod_id || '' }}
           IGNORE_COOLDOWN: ${{ inputs.ignore_cooldown || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
@@ -108,7 +108,7 @@ jobs:
       - name: Validate and push manifest updates
         id: commit
         env:
-          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
           USED_APP_TOKEN: ${{ steps.app_token.outputs.token != '' && 'true' || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
@@ -183,6 +183,8 @@ jobs:
   publish:
     name: Sign and publish updated registry
     needs: check-and-update
+    permissions:
+      contents: write
     # An App token push to main automatically triggers publish.yml via on: push;
     # only invoke workflow_call directly when falling back to GITHUB_TOKEN (which does not trigger workflows).
     if: needs.check-and-update.outputs.updated == 'true' && needs.check-and-update.outputs.used_app_token != 'true'
