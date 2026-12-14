@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/mod.schema.json",
   "id": "luoning.grok-oauth",
-  "category": "general",
+  "category": "ai-providers",
   "keywords": ["grok", "xai", "oauth", "supergrok"],
   "versions": [
     {
