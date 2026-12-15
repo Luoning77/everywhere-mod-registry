@@ -9,6 +9,8 @@ import {
   deleteCnbReleaseAsset,
   downloadAnonymousAssetBytes,
   ensureCnbRelease,
+  prefetchCnbGitRefs,
+  prefetchCnbReleases,
   pushTagToCnb,
   uploadAssetToCnbRelease,
   verifyAnonymousAssetSha256,
@@ -16,11 +18,13 @@ import {
 
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const DEFAULT_GITHUB_WEB_BASE = "https://github.com";
+const DEFAULT_GRAPHQL_RELEASE_BATCH_SIZE = 50;
 
 function parseArgs(argv) {
   const options = {
     planPath: "dist/publish-plan.json",
     skipCnb: process.env.SKIP_CNB === "true",
+    verifyCnbHashes: process.env.VERIFY_EXISTING_CNB_HASHES === "true",
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -30,6 +34,9 @@ function parseArgs(argv) {
         break;
       case "--skip-cnb":
         options.skipCnb = true;
+        break;
+      case "--verify-cnb-hashes":
+        options.verifyCnbHashes = true;
         break;
       default:
         throw new Error(`Unknown argument '${argv[i]}'.`);
@@ -52,6 +59,105 @@ function githubHeaders(token, extra = {}) {
 function buildGitHubAssetDownloadUrl(githubWebBase, repo, tagName, assetName) {
   const base = githubWebBase.replace(/\/+$/, "");
   return `${base}/${repo}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(assetName)}`;
+}
+
+async function prefetchGitHubReleasesGraphQL({
+  githubApiBase,
+  repo,
+  tagNames,
+  githubToken,
+  fetchImpl,
+  batchSize = DEFAULT_GRAPHQL_RELEASE_BATCH_SIZE,
+}) {
+  const releasesByTag = new Map();
+  const uniqueTags = [...new Set(tagNames.filter((t) => typeof t === "string" && t.length > 0))];
+  const slashIndex = String(repo ?? "").indexOf("/");
+  if (uniqueTags.length === 0 || slashIndex <= 0) {
+    return releasesByTag;
+  }
+
+  const owner = repo.slice(0, slashIndex);
+  const name = repo.slice(slashIndex + 1);
+  const endpoint = `${githubApiBase}/graphql`;
+
+  for (let start = 0; start < uniqueTags.length; start += batchSize) {
+    const chunk = uniqueTags.slice(start, start + batchSize);
+    const varDecls = ["$owner: String!", "$name: String!"];
+    const releaseFields = [];
+    const variables = { owner, name };
+
+    for (let i = 0; i < chunk.length; i++) {
+      const varName = `t${i}`;
+      const alias = `r${i}`;
+      varDecls.push(`$${varName}: String!`);
+      variables[varName] = chunk[i];
+      releaseFields.push(
+        `${alias}: release(tagName: $${varName}) { databaseId tagName releaseAssets(first: 25) { nodes { name size digest downloadUrl } } }`,
+      );
+    }
+
+    const query = `query(${varDecls.join(", ")}) { repository(owner: $owner, name: $name) { ${releaseFields.join(" ")} } }`;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: githubHeaders(githubToken, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`GitHub GraphQL release lookup failed (${response.status}): ${text}`);
+    }
+
+    const payload = await response.json();
+    const repoData = payload?.data?.repository;
+    if (!repoData || (Array.isArray(payload?.errors) && payload.errors.length > 0)) {
+      const detail = (payload?.errors ?? []).map((e) => e?.message).filter(Boolean).join("; ") || "missing repository data";
+      throw new Error(`GitHub GraphQL release lookup error: ${detail}`);
+    }
+
+    for (let i = 0; i < chunk.length; i++) {
+      const tag = chunk[i];
+      const node = repoData[`r${i}`];
+      if (!node) {
+        releasesByTag.set(tag, null);
+        continue;
+      }
+      releasesByTag.set(tag, {
+        databaseId: node.databaseId,
+        tagName: node.tagName,
+        assets: (Array.isArray(node.releaseAssets?.nodes) ? node.releaseAssets.nodes : []).filter(Boolean),
+      });
+    }
+  }
+
+  return releasesByTag;
+}
+
+function allExpectedGitHubAssetsMatchPrefetch(ghPrefetch, repo, githubWebBase, tagName, expectedAssets) {
+  if (!ghPrefetch || !Array.isArray(ghPrefetch.assets) || expectedAssets.length === 0) {
+    return false;
+  }
+
+  for (const asset of expectedAssets) {
+    const publicUrl = buildGitHubAssetDownloadUrl(githubWebBase, repo, tagName, asset.name);
+    const match = ghPrefetch.assets.find((item) => item?.name === asset.name);
+    if (!match) {
+      return false;
+    }
+    if (Number(match.size) !== asset.size) {
+      return false;
+    }
+    const digest = typeof match.digest === "string" ? match.digest.trim().toLowerCase() : "";
+    if (digest !== `sha256:${asset.sha256}`) {
+      return false;
+    }
+    if (match.downloadUrl && match.downloadUrl !== publicUrl) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 async function fetchGitHubReleaseByTag({ githubApiBase, repo, tagName, githubToken, fetchImpl }) {
@@ -627,39 +733,99 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     bytes: loadAndVerifyCandidateJsonAsset(asset, asset?.name || "companion"),
   }));
 
-  // Phase 1: Ensure every immutable version release asset (ZIP + docs) exists AND passes
-  // full anonymous SHA-256 verification on BOTH GitHub and CNB BEFORE updating index.json.
-  for (const rel of plan.releases ?? []) {
-    console.log(`Syncing immutable version release '${rel.tag}'...`);
-    const ghRelease = await ensureGitHubRelease({
-      githubApiBase,
-      repo: plan.githubRepo,
-      tagName: rel.tag,
-      name: `${rel.modId} ${rel.version}`,
-      body: `Immutable mod release for \`${rel.modId}\` v\`${rel.version}\`.`,
-      prerelease: rel.version.includes("-"),
-      githubToken,
-      fetchImpl,
-    });
+  // Batch-prefetch immutable GitHub and CNB release metadata before syncing versions and cold shards.
+  const allImmutableTags = [
+    ...(plan.releases ?? []).map((rel) => rel.tag),
+    ...(plan.metadataReleases ?? []).map((metaRel) => metaRel.tag),
+  ];
 
-    for (const asset of rel.assets) {
-      const ghRes = await syncImmutableGitHubAsset({
+  let prefetchedGitHub = new Map();
+  if (allImmutableTags.length > 0) {
+    try {
+      prefetchedGitHub = await prefetchGitHubReleasesGraphQL({
         githubApiBase,
-        githubWebBase,
         repo: plan.githubRepo,
-        release: ghRelease,
-        tagName: rel.tag,
-        asset,
+        tagNames: allImmutableTags,
         githubToken,
         fetchImpl,
-        allowLocalhostHttp,
       });
-      console.log(`  [GitHub] ${asset.name}: ${ghRes.status}`);
+    } catch (error) {
+      console.warn(`Warning: GitHub GraphQL release prefetch failed (${error.message}); falling back to REST per release.`);
+    }
+  }
+
+  let knownCnbRefs = null;
+  let prefetchedCnbReleases = new Map();
+  if (!options.skipCnb) {
+    if (pushTagFn === pushTagToCnb && allImmutableTags.length > 0) {
+      try {
+        knownCnbRefs = prefetchCnbGitRefs({ cnbRepo: plan.cnbRepo, cnbToken });
+      } catch (error) {
+        console.warn(`Warning: CNB git ls-remote prefetch failed (${error.message}); falling back to per-tag checks.`);
+      }
+    }
+
+    if (allImmutableTags.length > 0) {
+      try {
+        prefetchedCnbReleases = await prefetchCnbReleases({
+          apiBaseUrl: cnbApiBase,
+          cnbRepo: plan.cnbRepo,
+          cnbToken,
+          fetchImpl,
+        });
+      } catch (error) {
+        console.warn(`Warning: CNB release list prefetch failed (${error.message}); falling back to per-tag REST lookups.`);
+      }
+    }
+  }
+
+  // Phase 1: Ensure every immutable version release asset (ZIP + docs + icon) exists
+  // on BOTH GitHub and CNB BEFORE updating index.json.
+  for (const rel of plan.releases ?? []) {
+    console.log(`Syncing immutable version release '${rel.tag}'...`);
+    const ghPrefetch = prefetchedGitHub.get(rel.tag);
+    if (allExpectedGitHubAssetsMatchPrefetch(ghPrefetch, plan.githubRepo, githubWebBase, rel.tag, rel.assets)) {
+      for (const asset of rel.assets) {
+        console.log(`  [GitHub] ${asset.name}: skipped-existing`);
+      }
+    } else {
+      const ghRelease = await ensureGitHubRelease({
+        githubApiBase,
+        repo: plan.githubRepo,
+        tagName: rel.tag,
+        name: `${rel.modId} ${rel.version}`,
+        body: `Immutable mod release for \`${rel.modId}\` v\`${rel.version}\`.`,
+        prerelease: rel.version.includes("-"),
+        githubToken,
+        fetchImpl,
+      });
+
+      for (const asset of rel.assets) {
+        const ghRes = await syncImmutableGitHubAsset({
+          githubApiBase,
+          githubWebBase,
+          repo: plan.githubRepo,
+          release: ghRelease,
+          tagName: rel.tag,
+          asset,
+          githubToken,
+          fetchImpl,
+          allowLocalhostHttp,
+        });
+        console.log(`  [GitHub] ${asset.name}: ${ghRes.status}`);
+      }
     }
 
     if (!options.skipCnb) {
-      pushTagFn({ tagName: rel.tag, cnbRepo: plan.cnbRepo, cnbToken });
-      const cnbRelease = await ensureCnbRelease({
+      if (!(knownCnbRefs?.hasMain && knownCnbRefs.tags.has(rel.tag))) {
+        pushTagFn({
+          tagName: rel.tag,
+          cnbRepo: plan.cnbRepo,
+          cnbToken,
+          ...(knownCnbRefs ? { knownRefs: knownCnbRefs } : {}),
+        });
+      }
+      const cnbRelease = prefetchedCnbReleases.get(rel.tag) ?? await ensureCnbRelease({
         tagName: rel.tag,
         name: `${rel.modId} ${rel.version}`,
         body: `Immutable mod release for \`${rel.modId}\` v\`${rel.version}\`.`,
@@ -688,6 +854,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
           fetchImpl,
           allowLocalhostHttp,
           retryDelayMs,
+          verifyExistingContent: options.verifyCnbHashes,
         });
         console.log(`  [CNB]    ${asset.name}: ${cnbRes.status}`);
       }
@@ -699,36 +866,68 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
   const publishedMetaReleases = [];
   for (const metaRel of plan.metadataReleases ?? []) {
     console.log(`Syncing per-mod metadata release '${metaRel.tag}'...`);
-    const ghMetaRelease = await ensureGitHubRelease({
-      githubApiBase,
-      repo: plan.githubRepo,
-      tagName: metaRel.tag,
-      name: `${metaRel.modId} metadata`,
-      body: `Cold version catalog shards for \`${metaRel.modId}\`. Managed automatically; do not edit manually.`,
-      prerelease: false,
-      githubToken,
-      fetchImpl,
-    });
+    const metaAssets = metaRel.assets ?? [];
+    const currentNames = new Set(metaAssets.map((item) => item.name));
+    const prunePrefixes = Array.isArray(metaRel.prunePrefixes) ? metaRel.prunePrefixes : [];
+    const ghMetaPrefetch = prefetchedGitHub.get(metaRel.tag);
+    const hasPrefetchedStaleGhAssets = Boolean(
+      ghMetaPrefetch
+      && prunePrefixes.length > 0
+      && (ghMetaPrefetch.assets ?? []).some(
+        (item) =>
+          !currentNames.has(item?.name)
+          && prunePrefixes.some((prefix) => typeof item?.name === "string" && item.name.startsWith(prefix)),
+      ),
+    );
 
-    for (const asset of metaRel.assets ?? []) {
-      const ghRes = await syncImmutableGitHubAsset({
+    let ghMetaRelease;
+    if (
+      !hasPrefetchedStaleGhAssets
+      && allExpectedGitHubAssetsMatchPrefetch(ghMetaPrefetch, plan.githubRepo, githubWebBase, metaRel.tag, metaAssets)
+    ) {
+      ghMetaRelease = ghMetaPrefetch;
+      for (const asset of metaAssets) {
+        console.log(`  [GitHub] ${asset.name}: skipped-existing`);
+      }
+    } else {
+      ghMetaRelease = await ensureGitHubRelease({
         githubApiBase,
-        githubWebBase,
         repo: plan.githubRepo,
-        release: ghMetaRelease,
         tagName: metaRel.tag,
-        asset,
+        name: `${metaRel.modId} metadata`,
+        body: `Cold version catalog shards for \`${metaRel.modId}\`. Managed automatically; do not edit manually.`,
+        prerelease: false,
         githubToken,
         fetchImpl,
-        allowLocalhostHttp,
       });
-      console.log(`  [GitHub] ${asset.name}: ${ghRes.status}`);
+
+      for (const asset of metaAssets) {
+        const ghRes = await syncImmutableGitHubAsset({
+          githubApiBase,
+          githubWebBase,
+          repo: plan.githubRepo,
+          release: ghMetaRelease,
+          tagName: metaRel.tag,
+          asset,
+          githubToken,
+          fetchImpl,
+          allowLocalhostHttp,
+        });
+        console.log(`  [GitHub] ${asset.name}: ${ghRes.status}`);
+      }
     }
 
     let cnbMetaRelease = null;
     if (!options.skipCnb) {
-      pushTagFn({ tagName: metaRel.tag, cnbRepo: plan.cnbRepo, cnbToken });
-      cnbMetaRelease = await ensureCnbRelease({
+      if (!(knownCnbRefs?.hasMain && knownCnbRefs.tags.has(metaRel.tag))) {
+        pushTagFn({
+          tagName: metaRel.tag,
+          cnbRepo: plan.cnbRepo,
+          cnbToken,
+          ...(knownCnbRefs ? { knownRefs: knownCnbRefs } : {}),
+        });
+      }
+      cnbMetaRelease = prefetchedCnbReleases.get(metaRel.tag) ?? await ensureCnbRelease({
         tagName: metaRel.tag,
         name: `${metaRel.modId} metadata`,
         body: `Cold version catalog shards for \`${metaRel.modId}\`. Managed automatically; do not edit manually.`,
@@ -739,7 +938,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
         fetchImpl,
       });
 
-      for (const asset of metaRel.assets ?? []) {
+      for (const asset of metaAssets) {
         const cnbRes = await uploadAssetToCnbRelease({
           cnbReleaseId: cnbMetaRelease.id,
           tagName: metaRel.tag,
@@ -757,6 +956,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
           fetchImpl,
           allowLocalhostHttp,
           retryDelayMs,
+          verifyExistingContent: options.verifyCnbHashes,
         });
         console.log(`  [CNB]    ${asset.name}: ${cnbRes.status}`);
       }

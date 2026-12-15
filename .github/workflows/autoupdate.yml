@@ -72,20 +72,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: Cache SDK and verified packages
-        uses: actions/cache@v6
-        with:
-          path: .cache
-          key: registry-cache-${{ runner.os }}-${{ hashFiles('registry.json', 'revocations.json', 'mods/**/mod.json') }}
-          restore-keys: |
-            registry-cache-${{ runner.os }}-
-
       - name: Check upstream releases
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           MOD_ID: ${{ inputs.mod_id || '' }}
@@ -104,6 +92,26 @@ jobs:
             args+=(--dry-run)
           fi
           node scripts/autoupdate.mjs "${args[@]}"
+          if [[ "$DRY_RUN" != "true" ]] && [[ -n "$(git status --porcelain mods/)" ]]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up .NET SDK
+        if: steps.check.outputs.has_changes == 'true'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Cache SDK and verified packages
+        if: steps.check.outputs.has_changes == 'true'
+        uses: actions/cache@v6
+        with:
+          path: .cache
+          key: registry-cache-${{ runner.os }}-${{ hashFiles('registry.json', 'revocations.json', 'mods/**/mod.json') }}
+          restore-keys: |
+            registry-cache-${{ runner.os }}-
 
       - name: Validate and push manifest updates
         id: commit

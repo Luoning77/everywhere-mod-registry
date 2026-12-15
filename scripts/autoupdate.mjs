@@ -12,6 +12,7 @@ import {
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const DEFAULT_COOLDOWN_MINUTES = 60;
 const DEFAULT_MAX_RETAINED_VERSIONS = 10;
+const DEFAULT_GRAPHQL_BATCH_SIZE = 25;
 const SEMANTIC_VERSION_PATTERN = /^([0-9]+)(?:\.([0-9]+)(?:\.([0-9]+)(?:\.([0-9]+))?)?)?(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?(?:\+([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?$/;
 
 function parseArgs(argv) {
@@ -196,6 +197,133 @@ async function fetchGitHubReleases({ githubApiBase, repo, githubToken, fetchImpl
   return releases;
 }
 
+async function fetchGitHubReleasesBatchGraphQL({
+  githubApiBase,
+  repos,
+  githubToken,
+  fetchImpl,
+  batchSize = DEFAULT_GRAPHQL_BATCH_SIZE,
+}) {
+  const uniqueByKey = new Map();
+  for (const rawRepo of repos) {
+    const trimmed = String(rawRepo ?? "").trim();
+    const slashIndex = trimmed.indexOf("/");
+    if (slashIndex <= 0 || slashIndex === trimmed.length - 1) continue;
+    const owner = trimmed.slice(0, slashIndex);
+    const name = trimmed.slice(slashIndex + 1);
+    const repoKey = trimmed.toLowerCase();
+    if (!uniqueByKey.has(repoKey)) {
+      uniqueByKey.set(repoKey, { owner, name, repo: trimmed, repoKey });
+    }
+  }
+
+  const releasesByRepo = new Map();
+  const errorsByRepo = new Map();
+  const entries = [...uniqueByKey.values()];
+  if (entries.length === 0) {
+    return { releasesByRepo, errorsByRepo };
+  }
+
+  const endpoint = `${githubApiBase}/graphql`;
+  for (let start = 0; start < entries.length; start += batchSize) {
+    const chunk = entries.slice(start, start + batchSize);
+    const varDecls = [];
+    const fieldDecls = [];
+    const variables = {};
+    const aliasToRepo = new Map();
+
+    for (let i = 0; i < chunk.length; i++) {
+      const info = chunk[i];
+      const alias = `r${i}`;
+      const ownerVar = `o${i}`;
+      const nameVar = `n${i}`;
+      aliasToRepo.set(alias, info);
+      varDecls.push(`$${ownerVar}: String!`, `$${nameVar}: String!`);
+      fieldDecls.push(
+        `${alias}: repository(owner: $${ownerVar}, name: $${nameVar}) { releases(first: 20, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { tagName isDraft isPrerelease publishedAt releaseAssets(first: 25) { nodes { name downloadUrl } } } } }`,
+      );
+      variables[ownerVar] = info.owner;
+      variables[nameVar] = info.name;
+    }
+
+    const query = `query(${varDecls.join(", ")}) { ${fieldDecls.join(" ")} }`;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${githubToken}`,
+        "Content-Type": "application/json",
+        "User-Agent": "everywhere-mod-registry-autoupdate",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`GitHub GraphQL API returned ${response.status}: ${text}`);
+    }
+
+    const payload = await response.json();
+    const errors = Array.isArray(payload?.errors) ? payload.errors : [];
+    const data = payload?.data;
+
+    if (!data || typeof data !== "object") {
+      const detail = errors.map((e) => e?.message).filter(Boolean).join("; ") || "missing data";
+      throw new Error(`GitHub GraphQL API failed: ${detail}`);
+    }
+
+    let hasUnscopedError = false;
+    for (const err of errors) {
+      const alias = Array.isArray(err?.path) && typeof err.path[0] === "string" ? err.path[0] : null;
+      const info = alias ? aliasToRepo.get(alias) : null;
+      if (info) {
+        if (!errorsByRepo.has(info.repoKey)) {
+          errorsByRepo.set(info.repoKey, err.message || `GraphQL query failed for '${info.repo}'.`);
+        }
+      } else {
+        hasUnscopedError = true;
+      }
+    }
+
+    if (hasUnscopedError && Object.keys(data).length === 0) {
+      const detail = errors.map((e) => e?.message).filter(Boolean).join("; ") || "unscoped GraphQL error";
+      throw new Error(`GitHub GraphQL API failed: ${detail}`);
+    }
+
+    for (const [alias, info] of aliasToRepo) {
+      if (errorsByRepo.has(info.repoKey)) {
+        continue;
+      }
+      const repoData = data[alias];
+      if (!repoData) {
+        errorsByRepo.set(info.repoKey, `Repository '${info.repo}' was not found or is inaccessible via GraphQL.`);
+        continue;
+      }
+
+      const nodes = Array.isArray(repoData.releases?.nodes) ? repoData.releases.nodes : [];
+      const mapped = nodes
+        .filter(Boolean)
+        .map((node) => ({
+          tag_name: node.tagName,
+          draft: Boolean(node.isDraft),
+          prerelease: Boolean(node.isPrerelease),
+          published_at: node.publishedAt,
+          assets: (Array.isArray(node.releaseAssets?.nodes) ? node.releaseAssets.nodes : [])
+            .filter(Boolean)
+            .map((asset) => ({
+              name: asset.name,
+              browser_download_url: asset.downloadUrl,
+            })),
+        }));
+      releasesByRepo.set(info.repoKey, mapped);
+    }
+  }
+
+  return { releasesByRepo, errorsByRepo };
+}
+
 async function downloadAndHashArchive({ url, destinationPath, fetchImpl, allowLocalhostHttp }) {
   const safeUrl = validateDownloadUrl(url, allowLocalhostHttp);
   const response = await fetchImpl(safeUrl, {
@@ -349,6 +477,9 @@ export async function runAutoupdate(argv = process.argv.slice(2), deps = {}) {
     commitMessage: "",
   };
 
+  const loadedMods = [];
+  const candidateRepos = [];
+
   for (const folder of modFolders) {
     if (options.modId && folder !== options.modId) {
       continue;
@@ -359,19 +490,51 @@ export async function runAutoupdate(argv = process.argv.slice(2), deps = {}) {
       continue;
     }
 
-    const mod = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (!mod.autoupdate) {
-      continue;
-    }
-
-    result.checked++;
-
     try {
+      const mod = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (!mod.autoupdate) {
+        continue;
+      }
+
+      result.checked++;
       const autoupdate = mod.autoupdate;
       if (autoupdate.provider !== "github-release") {
         throw new Error(`Unsupported autoupdate provider '${autoupdate.provider}'.`);
       }
 
+      loadedMods.push({ folder, manifestPath, mod, autoupdate });
+      if (typeof autoupdate.repo === "string" && /^[^/\s]+\/[^/\s]+$/.test(autoupdate.repo.trim())) {
+        candidateRepos.push(autoupdate.repo.trim());
+      }
+    } catch (error) {
+      result.errors.push({
+        modId: folder,
+        error: error.message,
+      });
+    }
+  }
+
+  let prefetchedReleases = new Map();
+  let prefetchedErrors = new Map();
+  if (githubToken && candidateRepos.length > 0) {
+    try {
+      const batch = await fetchGitHubReleasesBatchGraphQL({
+        githubApiBase,
+        repos: candidateRepos,
+        githubToken,
+        fetchImpl,
+      });
+      prefetchedReleases = batch.releasesByRepo;
+      prefetchedErrors = batch.errorsByRepo;
+    } catch (error) {
+      console.warn(`Warning: GraphQL batch release lookup failed (${error.message}); falling back to REST per repository.`);
+    }
+  }
+
+  const restReleaseCache = new Map();
+
+  for (const { folder, manifestPath, mod, autoupdate } of loadedMods) {
+    try {
       const assetRegex = new RegExp(autoupdate.assetPattern);
       const targetChannel = autoupdate.channel ?? "stable";
       const includePrerelease = Boolean(autoupdate.includePrerelease);
@@ -386,12 +549,24 @@ export async function runAutoupdate(argv = process.argv.slice(2), deps = {}) {
         }
       }
 
-      const releases = await fetchGitHubReleases({
-        githubApiBase,
-        repo: autoupdate.repo,
-        githubToken,
-        fetchImpl,
-      });
+      const repoKey = String(autoupdate.repo ?? "").trim().toLowerCase();
+      let releases;
+      if (prefetchedErrors.has(repoKey)) {
+        throw new Error(prefetchedErrors.get(repoKey));
+      }
+      if (prefetchedReleases.has(repoKey)) {
+        releases = prefetchedReleases.get(repoKey);
+      } else if (restReleaseCache.has(repoKey)) {
+        releases = restReleaseCache.get(repoKey);
+      } else {
+        releases = await fetchGitHubReleases({
+          githubApiBase,
+          repo: autoupdate.repo,
+          githubToken,
+          fetchImpl,
+        });
+        restReleaseCache.set(repoKey, releases);
+      }
 
       let bestCandidate = null;
       let newestCooldownCandidate = null;

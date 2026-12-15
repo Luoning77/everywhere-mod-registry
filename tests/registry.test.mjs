@@ -545,6 +545,176 @@ test("autoupdate: enforces cooldown, prereleases, revocations, retention cap, an
   assert.match(revokedRes.skipped[0].reason, /REV-109/);
 });
 
+test("autoupdate: batches GitHub releases via GraphQL, isolates per-repo errors, and falls back to REST", async (t) => {
+  const tempRoot = makeTempDir();
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const alphaBytes = Buffer.from("PK\x03\x04alpha-1.1.0", "utf8");
+  const alphaSha = sha256Buffer(alphaBytes);
+
+  writeJson(path.join(tempRoot, "registry.json"), createBaseRegistryConfig());
+  writeJson(path.join(tempRoot, "revocations.json"), {
+    format: 1,
+    id: "everywhere.test",
+    revocations: [],
+  });
+
+  writeJson(path.join(tempRoot, "mods", "acme.alpha", "mod.json"), {
+    id: "acme.alpha",
+    category: "utilities",
+    autoupdate: {
+      provider: "github-release",
+      repo: "Acme/Alpha",
+      assetPattern: "^acme\\.alpha-([0-9]+\\.[0-9]+\\.[0-9]+)\\.zip$",
+    },
+    versions: [
+      {
+        version: "1.0.0",
+        sourceUrl: "https://github.com/Acme/Alpha/releases/download/v1.0.0/acme.alpha-1.0.0.zip",
+        sha256: "0".repeat(64),
+        channels: ["stable"],
+      },
+    ],
+  });
+
+  writeJson(path.join(tempRoot, "mods", "acme.broken", "mod.json"), {
+    id: "acme.broken",
+    category: "utilities",
+    autoupdate: {
+      provider: "github-release",
+      repo: "Acme/Broken",
+      assetPattern: "^acme\\.broken-([0-9]+\\.[0-9]+\\.[0-9]+)\\.zip$",
+    },
+    versions: [
+      {
+        version: "1.0.0",
+        sourceUrl: "https://github.com/Acme/Broken/releases/download/v1.0.0/acme.broken-1.0.0.zip",
+        sha256: "1".repeat(64),
+        channels: ["stable"],
+      },
+    ],
+  });
+
+  const nowMs = Date.parse("2026-12-13T12:00:00Z");
+  let graphqlCalls = 0;
+  let restCalls = 0;
+  let graphqlMode = "ok";
+
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith("/graphql")) {
+      graphqlCalls++;
+      if (graphqlMode === "down") {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      const body = JSON.parse(init.body);
+      assert.equal(body.variables.o0, "Acme");
+      assert.equal(body.variables.n0, "Alpha");
+      assert.equal(body.variables.o1, "Acme");
+      assert.equal(body.variables.n1, "Broken");
+      return new Response(
+        JSON.stringify({
+          data: {
+            r0: {
+              releases: {
+                nodes: [
+                  {
+                    tagName: "v1.1.0",
+                    isDraft: false,
+                    isPrerelease: false,
+                    publishedAt: "2026-12-13T09:00:00Z",
+                    releaseAssets: {
+                      nodes: [
+                        {
+                          name: "acme.alpha-1.1.0.zip",
+                          downloadUrl: "https://github.com/Acme/Alpha/releases/download/v1.1.0/acme.alpha-1.1.0.zip",
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+            r1: null,
+          },
+          errors: [
+            {
+              path: ["r1"],
+              message: "Could not resolve to a Repository with the name 'Acme/Broken'.",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (url.includes("/repos/Acme/Alpha/releases")) {
+      restCalls++;
+      return new Response(
+        JSON.stringify([
+          {
+            tag_name: "v1.2.0",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-12-13T10:00:00Z",
+            assets: [
+              {
+                name: "acme.alpha-1.2.0.zip",
+                browser_download_url: "https://github.com/Acme/Alpha/releases/download/v1.2.0/acme.alpha-1.2.0.zip",
+              },
+            ],
+          },
+        ]),
+        { status: 200 },
+      );
+    }
+
+    if (url.includes("/repos/Acme/Broken/releases")) {
+      restCalls++;
+      return new Response("Not Found", { status: 404 });
+    }
+
+    if (url.endsWith("acme.alpha-1.1.0.zip") || url.endsWith("acme.alpha-1.2.0.zip")) {
+      return new Response(alphaBytes, { status: 200 });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  };
+
+  // 1. Single batched GraphQL call updates acme.alpha while isolating acme.broken error.
+  const gqlRes = await runAutoupdate(["--repo-root", tempRoot], {
+    fetchImpl: mockFetch,
+    nowMs,
+    githubToken: "test-token",
+    attestationVerifier: () => ({ ok: false }),
+  });
+  assert.equal(graphqlCalls, 1);
+  assert.equal(restCalls, 0);
+  assert.equal(gqlRes.checked, 2);
+  assert.equal(gqlRes.updated.length, 1);
+  assert.equal(gqlRes.updated[0].modId, "acme.alpha");
+  assert.equal(gqlRes.updated[0].version, "1.1.0");
+  assert.equal(gqlRes.updated[0].sha256, alphaSha);
+  assert.equal(gqlRes.errors.length, 1);
+  assert.equal(gqlRes.errors[0].modId, "acme.broken");
+  assert.match(gqlRes.errors[0].error, /Acme\/Broken/);
+
+  // 2. When GraphQL endpoint fails globally, falls back cleanly to REST.
+  graphqlMode = "down";
+  const restRes = await runAutoupdate(["--repo-root", tempRoot], {
+    fetchImpl: mockFetch,
+    nowMs,
+    githubToken: "test-token",
+    attestationVerifier: () => ({ ok: false }),
+  });
+  assert.equal(graphqlCalls, 2);
+  assert.equal(restCalls, 2);
+  assert.equal(restRes.updated.length, 1);
+  assert.equal(restRes.updated[0].modId, "acme.alpha");
+  assert.equal(restRes.updated[0].version, "1.2.0");
+  assert.equal(restRes.errors.length, 1);
+  assert.equal(restRes.errors[0].modId, "acme.broken");
+});
+
 test("publish-registry: cuts over companion revocations.json and provenance.json alongside index.json on CNB and GitHub", async (t) => {
   const tempRoot = makeTempDir();
   t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
@@ -1055,4 +1225,220 @@ test("publish-registry: logs warning instead of failing publish when Phase 3 sta
   };
 
   await assert.doesNotReject(runPublishRegistry(["--plan", planPath], { fetchImpl: mockFetch, pushTagFn: () => {}, retryDelayMs: 0 }));
+});
+
+test("publish-registry: prefetches GitHub via GraphQL and CNB via paginated list to skip existing immutable assets without re-downloading", async (t) => {
+  const tempRoot = makeTempDir();
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const siteDir = path.join(tempRoot, "site");
+  fs.mkdirSync(siteDir, { recursive: true });
+  const makeFile = (relName, content, contentType = "application/octet-stream") => {
+    const filePath = path.join(siteDir, relName);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const bytes = Buffer.from(content, "utf8");
+    fs.writeFileSync(filePath, bytes);
+    return {
+      name: path.basename(relName),
+      path: filePath,
+      size: bytes.byteLength,
+      sha256: sha256Buffer(bytes),
+      contentType,
+    };
+  };
+
+  const oldZip = makeFile("old/acme.old-1.0.0.zip", "PK\x03\x04old-zip");
+  const newZip = makeFile("new/acme.new-1.1.0.zip", "PK\x03\x04new-zip");
+  const indexAsset = makeFile("index.json", `${JSON.stringify({ format: 2, id: "everywhere.test", mods: [] })}\n`, "application/json");
+
+  const planPath = path.join(tempRoot, "publish-plan.json");
+  writeJson(planPath, {
+    format: 1,
+    indexFormat: 2,
+    githubRepo: "Sylinko/everywhere-mod-registry",
+    cnbRepo: "sylinko/everywhere-mod-registry",
+    indexReleaseTag: "index",
+    index: indexAsset,
+    companions: [],
+    metadataReleases: [],
+    releases: [
+      {
+        tag: "acme.old-1.0.0",
+        modId: "acme.old",
+        version: "1.0.0",
+        assets: [oldZip],
+      },
+      {
+        tag: "acme.new-1.1.0",
+        modId: "acme.new",
+        version: "1.1.0",
+        assets: [newZip],
+      },
+    ],
+  });
+
+  const prevGh = process.env.GITHUB_TOKEN;
+  const prevCnb = process.env.CNB_TOKEN;
+  process.env.GITHUB_TOKEN = "test-gh-token";
+  process.env.CNB_TOKEN = "test-cnb-token";
+  t.after(() => {
+    if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGh;
+    if (prevCnb === undefined) delete process.env.CNB_TOKEN;
+    else process.env.CNB_TOKEN = prevCnb;
+  });
+
+  let ghGraphqlCalls = 0;
+  let ghRestTagLookups = 0;
+  let cnbListCalls = 0;
+  let cnbSingleTagLookups = 0;
+  const downloadedUrls = [];
+  const uploadedAssets = [];
+
+  const mockFetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+
+    if (url === "https://api.github.com/graphql" && method === "POST") {
+      ghGraphqlCalls++;
+      return new Response(
+        JSON.stringify({
+          data: {
+            repository: {
+              r0: {
+                databaseId: 1001,
+                tagName: "acme.old-1.0.0",
+                releaseAssets: {
+                  nodes: [
+                    {
+                      name: oldZip.name,
+                      size: oldZip.size,
+                      digest: `sha256:${oldZip.sha256}`,
+                      downloadUrl: `https://github.com/Sylinko/everywhere-mod-registry/releases/download/acme.old-1.0.0/${oldZip.name}`,
+                    },
+                  ],
+                },
+              },
+              r1: null,
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (url.startsWith("https://api.github.com/")) {
+      if (method === "GET" && url.includes("/releases/tags/")) {
+        ghRestTagLookups++;
+        const tag = decodeURIComponent(url.split("/").pop());
+        if (tag === "acme.new-1.1.0") {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            id: 2000,
+            upload_url: "https://uploads.github.com/repos/Sylinko/everywhere-mod-registry/releases/2000/assets{?name,label}",
+            assets: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "POST" && url.endsWith("/releases")) {
+        return new Response(
+          JSON.stringify({
+            id: 1002,
+            upload_url: "https://uploads.github.com/repos/Sylinko/everywhere-mod-registry/releases/1002/assets{?name,label}",
+            assets: [],
+          }),
+          { status: 201 },
+        );
+      }
+    }
+
+    if (url.startsWith("https://uploads.github.com/")) {
+      const name = new URL(url).searchParams.get("name");
+      const isIndex = url.includes("/releases/2000/");
+      const releaseTag = isIndex ? "index" : "acme.new-1.1.0";
+      const bodyBuf = Buffer.from(init.body);
+      uploadedAssets.push(`gh:${releaseTag}/${name}`);
+      return new Response(
+        JSON.stringify({
+          id: 300,
+          name,
+          state: "uploaded",
+          size: bodyBuf.byteLength,
+          digest: `sha256:${sha256Buffer(bodyBuf)}`,
+          browser_download_url: `https://github.com/Sylinko/everywhere-mod-registry/releases/download/${releaseTag}/${name}`,
+        }),
+        { status: 201 },
+      );
+    }
+
+    if (url.startsWith("https://api.cnb.cool/")) {
+      if (method === "GET" && url.includes("/-/releases?page=")) {
+        cnbListCalls++;
+        return new Response(
+          JSON.stringify([
+            {
+              id: "cnb-old",
+              tag_name: "acme.old-1.0.0",
+              assets: [{ id: "a1", name: oldZip.name, size: oldZip.size }],
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (method === "GET" && url.includes("/-/releases/tags/")) {
+        cnbSingleTagLookups++;
+        return new Response("Not Found", { status: 404 });
+      }
+      if (method === "POST" && url.endsWith("/-/releases")) {
+        return new Response(JSON.stringify({ id: "cnb-new-rel", assets: [] }), { status: 201 });
+      }
+      if (method === "POST" && url.includes("/asset-upload-url")) {
+        const body = JSON.parse(init.body);
+        uploadedAssets.push(`cnb:${body.asset_name}`);
+        return new Response(
+          JSON.stringify({
+            upload_url: `https://upload.cnb.test/${body.asset_name}`,
+            verify_url: `https://verify.cnb.test/${body.asset_name}`,
+          }),
+          { status: 200 },
+        );
+      }
+    }
+
+    if (url.startsWith("https://upload.cnb.test/") || url.startsWith("https://verify.cnb.test/")) {
+      return new Response("", { status: 200 });
+    }
+
+    if (url.startsWith("https://cnb.cool/")) {
+      downloadedUrls.push(url);
+      if (url.endsWith(`/${newZip.name}`)) {
+        return new Response(fs.readFileSync(newZip.path), { status: 200 });
+      }
+      if (url.endsWith("/index.json")) {
+        return new Response(fs.readFileSync(indexAsset.path), { status: 200 });
+      }
+    }
+
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  };
+
+  await runPublishRegistry(["--plan", planPath], { fetchImpl: mockFetch, pushTagFn: () => {}, retryDelayMs: 0 });
+
+  assert.equal(ghGraphqlCalls, 1);
+  // acme.old-1.0.0 was skipped purely via GraphQL; only acme.new-1.1.0 and index hit REST tag lookup.
+  assert.equal(ghRestTagLookups, 2);
+  assert.equal(cnbListCalls, 1);
+  // Existing acme.old-1.0.0 was satisfied by CNB paginated prefetch; only acme.new-1.1.0 + index hit single-tag lookup.
+  assert.equal(cnbSingleTagLookups, 2);
+  // Existing oldZip on CNB was NOT re-downloaded; newZip & index.json were still verified via anonymous download.
+  assert.ok(!downloadedUrls.some((u) => u.includes(oldZip.name)));
+  assert.ok(downloadedUrls.some((u) => u.includes(newZip.name)));
+  assert.deepEqual(uploadedAssets.sort(), [
+    "cnb:acme.new-1.1.0.zip",
+    "cnb:index.json",
+    "gh:acme.new-1.1.0/acme.new-1.1.0.zip",
+    "gh:index/index.json",
+  ]);
 });
