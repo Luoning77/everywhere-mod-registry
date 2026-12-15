@@ -19,7 +19,7 @@ Everywhere 客户端支持直接添加任意 HTTPS 模组仓库（**模组 → �
 
 ## 2. 使用 `Everywhere.Modding.Sdk` 生成 `format: 2` 索引
 
-引用或下载 `Everywhere.Modding.Sdk`（`1.0.0-beta.4` 及以上版本），编写如下 `index-spec.json` 指向已打包的 `.zip` 产物：
+使用来自 NuGet.org 的最新版 [`Everywhere.Modding.Sdk`](https://www.nuget.org/packages/Everywhere.Modding.Sdk)（可通过 `dotnet package search Everywhere.Modding.Sdk --source https://api.nuget.org/v3/index.json --prerelease --exact-match` 或 `https://api.nuget.org/v3-flatcontainer/everywhere.modding.sdk/index.json` 动态查询最新版本；不带参数运行 `dotnet <路径>/Everywhere.Modding.Sdk.dll` 即可查看最新 CLI 命令摘要），编写如下 `index-spec.json` 指向已打包的 `.zip` 产物：
 
 ```json
 {
@@ -148,7 +148,7 @@ jobs:
 
 ---
 
-## 4. 社区发现与一键订阅
+## 4. 社区发现、协议唤起与 README 徽章
 
 ### GitHub Topics 约定
 
@@ -156,27 +156,51 @@ jobs:
 - **`everywhere-mod`**：单个模组源码仓库（[查看话题](https://github.com/topics/everywhere-mod)）
 - **`everywhere-mod-registry`**：自托管模组源索引仓库（[查看话题](https://github.com/topics/everywhere-mod-registry)）
 
-### 客户端一键订阅协议（`sylinko-everywhere://`）
+### 客户端协议深度链接（`sylinko-everywhere://`）
 
-Everywhere 桌面客户端已支持直接通过协议链接唤起「添加扩展源」确认对话框：
+Everywhere 桌面客户端原生支持通过 `sylinko-everywhere://` 协议唤起扩展源订阅与模组安装：
 
 ```text
+# 1. 唤起「添加扩展源」确认对话框
 sylinko-everywhere://mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json&id=alice.mods
+
+# 2. 定位模组并唤起安装确认（第三方源附带 sourceUrl，可选指定 version）
+sylinko-everywhere://mods/install/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json
+
+# 3. 仅打开对应模组详情页
+sylinko-everywhere://mods/open/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json
 ```
 
 - 支持的查询参数：
-  - `url` *（必填）*：HTTPS 协议的 `index.json` 地址（出于安全考虑，拒绝本地路径与明文 `http://`）。
-  - `id` *（可选）*：建议的源标识符（小写字母/数字/`._-`）。
-  - `mirror` *（可选，可重复或用逗号分隔）*：镜像 `index.json` 的 HTTPS 地址。
-- **安全边界**：点击链接只会打开 Everywhere 主窗口并预填「添加扩展源」表单，**绝不会静默添加或自动信任未签名源**，必须由用户明确点击确认。
+  - `mods/add-source`：`url` *（必填，HTTPS 协议的 `index.json` 地址）*、`id` *（可选，建议的小写源标识符 `[a-z0-9._-]`）*、`mirror` *（可选，可重复或逗号分隔的 HTTPS 镜像地址）*。
+  - `mods/install/<mod-id>` 与 `mods/open/<mod-id>`：`sourceUrl` *（可选，第三方源 `index.json` 的 HTTPS 地址；官方内置源模组省略即可）*、`version` *（可选，`install` 指定的目标语义化版本号）*。
+- **安全边界**：协议严格拒绝明文 `http://`、本地文件路径与内嵌凭据 URL；所有链接均只会唤醒 Everywhere 主窗口并弹出确认界面，**绝不会静默添加未知源或静默安装模组**。
 
-### 网页跳转与 README 订阅徽章*（将在官网 `everywhere.sylinko.com` 上线）*
+### 网页中转页与自适应 README 徽章（`everywhere.sylinko.com`）
 
-由于 GitHub 会过滤 Markdown 中的非 `http(s)://` 自定义协议链接，等官网跳转服务上线后，可在仓库 README 中直接嵌入如下徽章：
+由于 GitHub 会过滤 Markdown 中的非 `http(s)://` 自定义协议链接，官网 `everywhere.sylinko.com` 提供了统一的 HTTPS 中转页、矢量 SVG 徽章接口以及可视化代码生成器 **[everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges)**。
 
-```markdown
-[![添加 Everywhere 模组源](https://everywhere.sylinko.com/mods/badge/source.svg?lang=zh)](https://everywhere.sylinko.com/mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json)
+**订阅自托管模组源**（自动适配 GitHub 明暗主题的 `<picture>` 写法）：
+
+```html
+<a href="https://everywhere.sylinko.com/mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://everywhere.sylinko.com/badges/source.svg?theme=dark&lang=zh" />
+    <img alt="订阅 Everywhere 模组源" src="https://everywhere.sylinko.com/badges/source.svg?theme=light&lang=zh" height="42" />
+  </picture>
+</a>
 ```
 
-- 支持语言参数 `?lang=en` / `?lang=zh`。
-- 提示：在客户端点击「添加」前，请务必核对对话框中展示的实际 `https://` 源地址。
+**一键安装指定模组**（已收录至官方源的模组省略 `?sourceUrl=...` 即可）：
+
+```html
+<a href="https://everywhere.sylinko.com/mods/install/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://everywhere.sylinko.com/badges/mod.svg?theme=dark&lang=zh" />
+    <img alt="一键安装至 Everywhere" src="https://everywhere.sylinko.com/badges/mod.svg?theme=light&lang=zh" height="42" />
+  </picture>
+</a>
+```
+
+- 徽章参数支持：`theme=light|dark` 与 `lang=en|zh`。
+- 提示：在客户端点击确认前，请务必核对弹窗中展示的实际 `https://` 源地址。

@@ -11,7 +11,7 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
 
 1. **Self-Hosted Repository (Full Independence)**
    - Build your mod packages and generate + sign your own `index.json` with `Everywhere.Modding.Sdk build-index`.
-   - Host it over HTTPS anywhere (e.g. GitHub Pages or Releases); users add your repository URL directly from **Mods → Sources** or via a `sylinko-everywhere://mods/add-source` deep link—no PR or review required. See the [Self-Hosting Guide](docs/self-hosted-registry.md).
+   - Host it over HTTPS anywhere (e.g. GitHub Pages or Releases); users add your repository URL directly from **Mods → Sources** or via an HTTPS / `sylinko-everywhere://` one-click badge generated at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**—no PR or review required. See the [Self-Hosting Guide](docs/self-hosted-registry.md).
    - **GitHub discovery convention**: Tag individual mod repositories with [`everywhere-mod`](https://github.com/topics/everywhere-mod) and self-hosted repository index repos with [`everywhere-mod-registry`](https://github.com/topics/everywhere-mod-registry) so users can discover community feeds easily on GitHub without a central gatekeeper.
 2. **Official Registry — Self-Built Package (`Sylinko/everywhere-mod-registry`, this repo)**
    - You build and release your `.zip` archive yourself (e.g. on GitHub Releases) and submit `mods/<mod-id>/mod.json` here via Pull Request.
@@ -60,6 +60,7 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
    ```
 
 4. Respect [`TRADEMARK.md`](https://github.com/Sylinko/Everywhere/blob/main/TRADEMARK.md): third-party mods must not use `everywhere` (or any `everywhere.`, `everywhere-`, or `everywhere_` prefix) or any identifier containing `sylinko` in any position.
+5. *(Optional)* Once merged, generate an adaptive **Install in Everywhere** README badge for your repository at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**.
 
 ## Reporting Abuse or Compromised Mods
 

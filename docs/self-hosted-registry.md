@@ -19,7 +19,7 @@ Everywhere supports adding any HTTPS mod repository directly in the desktop clie
 
 ## 2. Building a `format: 2` Index with `Everywhere.Modding.Sdk`
 
-Install or reference `Everywhere.Modding.Sdk` (`1.0.0-beta.4` or later) and create an `index-spec.json` listing your packaged `.zip` archives:
+Use the latest [`Everywhere.Modding.Sdk`](https://www.nuget.org/packages/Everywhere.Modding.Sdk) from NuGet.org (resolve the current version dynamically with `dotnet package search Everywhere.Modding.Sdk --source https://api.nuget.org/v3/index.json --prerelease --exact-match` or from `https://api.nuget.org/v3-flatcontainer/everywhere.modding.sdk/index.json`; run `dotnet <path-to>/Everywhere.Modding.Sdk.dll` without arguments to inspect the live CLI synopsis), and create an `index-spec.json` listing your packaged `.zip` archives:
 
 ```json
 {
@@ -148,7 +148,7 @@ Your public index URL will be `https://github.com/<owner>/<repo>/releases/downlo
 
 ---
 
-## 4. Discovery & One-Click Subscription
+## 4. Discovery, Deep Links & README Badges
 
 ### GitHub Repository Topics
 
@@ -156,27 +156,51 @@ There is no central registration required to appear in community searches—tag 
 - **`everywhere-mod`** on individual mod repositories ([Browse](https://github.com/topics/everywhere-mod))
 - **`everywhere-mod-registry`** on self-hosted mod repository index repos ([Browse](https://github.com/topics/everywhere-mod-registry))
 
-### One-Click Subscription URL (`sylinko-everywhere://`)
+### Client Protocol Deep Links (`sylinko-everywhere://`)
 
-Everywhere desktop (`Mods → Sources`) handles the `sylinko-everywhere://` protocol scheme:
+Everywhere desktop handles the `sylinko-everywhere://` protocol scheme for source subscription and mod navigation:
 
 ```text
+# 1. Prompt to subscribe to a custom HTTPS mod source
 sylinko-everywhere://mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json&id=alice.mods
+
+# 2. Open a mod and prompt installation (optional sourceUrl for third-party sources, optional version)
+sylinko-everywhere://mods/install/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json
+
+# 3. Open a mod's detail page without auto-starting installation
+sylinko-everywhere://mods/open/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json
 ```
 
 - Supported query parameters:
-  - `url` *(required)*: HTTPS `index.json` URL (local paths and plain `http://` URLs are rejected).
-  - `id` *(optional)*: Suggested lowercase source ID (`[a-z0-9._-]`).
-  - `mirror` *(optional, repeatable or comma-separated)*: Additional HTTPS mirror `index.json` URLs.
-- **Safety guarantee**: Clicking a deep link opens the Everywhere main window and pre-fills the **Add Source** confirmation dialog—sources are **never** added silently without user confirmation.
+  - For `mods/add-source`: `url` *(required, HTTPS `index.json` URL)*, `id` *(optional lowercase source ID `[a-z0-9._-]`), `mirror` *(optional, repeatable or comma-separated HTTPS mirror URLs)*.
+  - For `mods/install/<mod-id>` & `mods/open/<mod-id>`: `sourceUrl` *(optional HTTPS `index.json` URL; omit for mods in the built-in official registry)*, `version` *(optional target SemVer for `install`)*.
+- **Safety guarantee**: Plain `http://`, local paths, and credential-bearing URLs are rejected. Clicking any deep link brings Everywhere to the foreground and requires **explicit user confirmation**—third-party sources and mods are never added or installed silently.
 
-### Web Redirect & README Badge *(Coming to `everywhere.sylinko.com`)*
+### Web Launch Pages & Adaptive README Badges (`everywhere.sylinko.com`)
 
-Because GitHub strips custom URL schemes (`sylinko-everywhere://`) from README Markdown links, use the HTTPS web handoff endpoint once live on `everywhere.sylinko.com`:
+Because GitHub strips custom URL schemes (`sylinko-everywhere://`) from Markdown links, Everywhere hosts official HTTPS launch pages and vector SVG badges on `everywhere.sylinko.com`, plus an interactive generator at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**.
 
-```markdown
-[![Add Everywhere Mod Source](https://everywhere.sylinko.com/mods/badge/source.svg)](https://everywhere.sylinko.com/mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json)
+**Subscribe to a self-hosted source** (adaptive GitHub light/dark `<picture>` snippet):
+
+```html
+<a href="https://everywhere.sylinko.com/mods/add-source?url=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://everywhere.sylinko.com/badges/source.svg?theme=dark&lang=en" />
+    <img alt="Add Source to Everywhere" src="https://everywhere.sylinko.com/badges/source.svg?theme=light&lang=en" height="42" />
+  </picture>
+</a>
 ```
 
-- English / Chinese badges: `?lang=en` / `?lang=zh`.
-- Always verify the exact `https://` `url` shown in the confirmation dialog before confirming a third-party source.
+**Install a specific mod** (omit `?sourceUrl=...` if the mod is published in the official registry):
+
+```html
+<a href="https://everywhere.sylinko.com/mods/install/alice.helper?sourceUrl=https%3A%2F%2Falice.github.io%2Fmods%2Findex.json">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://everywhere.sylinko.com/badges/mod.svg?theme=dark&lang=en" />
+    <img alt="Install in Everywhere" src="https://everywhere.sylinko.com/badges/mod.svg?theme=light&lang=en" height="42" />
+  </picture>
+</a>
+```
+
+- Badge query parameters: `theme=light|dark` and `lang=en|zh`.
+- Always verify the exact `https://` source URL shown in the Everywhere confirmation dialog before adding a third-party source.

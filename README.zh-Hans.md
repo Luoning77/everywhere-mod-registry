@@ -11,7 +11,7 @@
 
 1. **自托管模组源（完全独立）**
    - 自行构建模组包并用 `Everywhere.Modding.Sdk build-index` 生成并签名你自己的 `index.json`。
-   - 部署在任意 HTTPS 地址上（例如 GitHub Pages 或 Releases），用户即可在 Everywhere **模组 → 扩展源管理** 或通过 `sylinko-everywhere://mods/add-source` 一键订阅链接添加你的源——无需提 PR 或经过官方审核。详见 [自托管模组源指南](docs/self-hosted-registry.zh-Hans.md)。
+   - 部署在任意 HTTPS 地址上（例如 GitHub Pages 或 Releases），用户即可在 Everywhere **模组 → 扩展源管理** 或通过 **[everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges)** 生成的一键订阅 / 安装徽章直接唤起添加——无需提 PR 或经过官方审核。详见 [自托管模组源指南](docs/self-hosted-registry.zh-Hans.md)。
    - **GitHub Topics 发现约定**：建议为单个模组源码仓库添加 [`everywhere-mod`](https://github.com/topics/everywhere-mod) Topic，为自托管索引源仓库添加 [`everywhere-mod-registry`](https://github.com/topics/everywhere-mod-registry) Topic，便于社区无需中心登记即可通过 GitHub Topic 发现彼此的模组与源。
 2. **自建模组包、收录入官方源（`Sylinko/everywhere-mod-registry`，本仓库）**
    - 作者自行编译并发布 `.zip` 模组包（例如发布在自己的 GitHub Releases），再通过 PR 向本仓库提交 `mods/<mod-id>/mod.json`。
@@ -61,6 +61,7 @@
    ```
 
 4. 遵守 [`TRADEMARK.md`](https://github.com/Sylinko/Everywhere/blob/main/TRADEMARK.md)：第三方模组禁止使用 `everywhere`（或 `everywhere.`、`everywhere-`、`everywhere_` 前缀）以及任何位置包含 `sylinko` 的标识符或官方品牌视觉素材。
+5. *（可选）* 收录合并后，可前往 **[everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges)** 为你的仓库生成自适应明暗主题的「一键安装至 Everywhere」README 徽章。
 
 ## 举报滥用或安全问题
 
