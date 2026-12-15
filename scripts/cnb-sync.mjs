@@ -70,9 +70,57 @@ function withCnbGitAskpass(cnbToken, fn) {
   }
 }
 
-export function pushTagToCnb({ tagName, commitRef = "HEAD", cnbRepo = DEFAULT_CNB_REPO, cnbToken }) {
+export function prefetchCnbGitRefs({ cnbRepo = DEFAULT_CNB_REPO, cnbToken }) {
+  const remoteUrl = `https://cnb.cool/${cnbRepo.replace(/^\/+|\/+$/g, "")}.git`;
+  return withCnbGitAskpass(cnbToken, (env) => {
+    const output = execFileSync("git", ["ls-remote", remoteUrl], {
+      env,
+      encoding: "utf8",
+    });
+    let hasMain = false;
+    const tags = new Set();
+    for (const line of output.split(/\r?\n/)) {
+      const tabIndex = line.indexOf("\t");
+      if (tabIndex <= 0) continue;
+      const refName = line.slice(tabIndex + 1).trim();
+      if (refName === "refs/heads/main") {
+        hasMain = true;
+      } else if (refName.startsWith("refs/tags/") && !refName.endsWith("^{}")) {
+        tags.add(refName.slice("refs/tags/".length));
+      }
+    }
+    return { hasMain, tags };
+  });
+}
+
+export function pushTagToCnb({
+  tagName,
+  commitRef = "HEAD",
+  cnbRepo = DEFAULT_CNB_REPO,
+  cnbToken,
+  knownRefs = null,
+}) {
+  if (knownRefs && knownRefs.hasMain && knownRefs.tags.has(tagName)) {
+    return;
+  }
+
   const remoteUrl = `https://cnb.cool/${cnbRepo.replace(/^\/+|\/+$/g, "")}.git`;
   withCnbGitAskpass(cnbToken, (env) => {
+    if (knownRefs) {
+      if (!knownRefs.hasMain) {
+        execFileSync("git", ["push", "--no-verify", remoteUrl, `${commitRef}:refs/heads/main`], { env, stdio: "inherit" });
+        knownRefs.hasMain = true;
+      }
+      if (!knownRefs.tags.has(tagName)) {
+        execFileSync("git", ["push", "--no-verify", remoteUrl, `${commitRef}:refs/tags/${tagName}`], {
+          env,
+          stdio: "inherit",
+        });
+        knownRefs.tags.add(tagName);
+      }
+      return;
+    }
+
     // Seed main branch on CNB if the mirror repository still has no main branch.
     try {
       execFileSync("git", ["ls-remote", "--exit-code", "--heads", remoteUrl, "main"], { env, stdio: "ignore" });
@@ -92,6 +140,50 @@ export function pushTagToCnb({ tagName, commitRef = "HEAD", cnbRepo = DEFAULT_CN
       });
     }
   });
+}
+
+export async function prefetchCnbReleases({
+  apiBaseUrl = DEFAULT_CNB_API_BASE_URL,
+  cnbRepo = DEFAULT_CNB_REPO,
+  cnbToken,
+  fetchImpl = fetch,
+  pageSize = 100,
+  maxPages = 50,
+}) {
+  const normalizedApiBase = apiBaseUrl.replace(/\/+$/, "");
+  const normalizedRepo = cnbRepo.replace(/^\/+|\/+$/g, "");
+  const releasesByTag = new Map();
+
+  for (let page = 1; page <= maxPages; page++) {
+    const url = `${normalizedApiBase}/${normalizedRepo}/-/releases?page=${page}&page_size=${pageSize}`;
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: buildCnbApiHeaders(cnbToken),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`CNB releases list failed (${response.status}): ${text}`);
+    }
+
+    const items = await response.json();
+    if (!Array.isArray(items)) {
+      throw new Error("CNB releases list returned non-array payload.");
+    }
+
+    for (const item of items) {
+      if (typeof item?.tag_name === "string" && item.tag_name.length > 0 && !releasesByTag.has(item.tag_name)) {
+        releasesByTag.set(item.tag_name, item);
+      }
+    }
+
+    if (items.length < pageSize) {
+      break;
+    }
+  }
+
+  return releasesByTag;
 }
 
 export async function fetchCnbReleaseByTag({
@@ -281,6 +373,7 @@ export async function uploadAssetToCnbRelease({
   fetchImpl = fetch,
   allowLocalhostHttp = false,
   retryDelayMs = 1000,
+  verifyExistingContent = false,
 }) {
   const expectedUrl = buildCnbAssetDownloadUrl(tagName, assetName, { webBaseUrl, cnbRepo });
   const existing = existingAssets.find((item) => item?.name === assetName);
@@ -292,16 +385,18 @@ export async function uploadAssetToCnbRelease({
       );
     }
 
-    const check = await verifyAnonymousAssetSha256(expectedUrl, {
-      expectedSha256: sha256,
-      expectedSize: size,
-      fetchImpl,
-      allowLocalhostHttp,
-    });
-    if (!check.ok) {
-      throw new Error(
-        `Existing immutable CNB asset '${assetName}' in release '${tagName}' failed content verification (${check.reason}); refusing to skip or overwrite.`,
-      );
+    if (verifyExistingContent) {
+      const check = await verifyAnonymousAssetSha256(expectedUrl, {
+        expectedSha256: sha256,
+        expectedSize: size,
+        fetchImpl,
+        allowLocalhostHttp,
+      });
+      if (!check.ok) {
+        throw new Error(
+          `Existing immutable CNB asset '${assetName}' in release '${tagName}' failed content verification (${check.reason}); refusing to skip or overwrite.`,
+        );
+      }
     }
 
     return { status: "skipped-existing", url: expectedUrl };
@@ -375,6 +470,31 @@ export async function uploadAssetToCnbRelease({
   }
 
   return { status: "uploaded", url: expectedUrl };
+}
+
+export async function deleteCnbReleaseAsset({
+  cnbReleaseId,
+  assetId,
+  assetName,
+  cnbRepo = DEFAULT_CNB_REPO,
+  cnbToken,
+  apiBaseUrl = DEFAULT_CNB_API_BASE_URL,
+  fetchImpl = fetch,
+}) {
+  const normalizedApiBase = apiBaseUrl.replace(/\/+$/, "");
+  const normalizedRepo = cnbRepo.replace(/^\/+|\/+$/g, "");
+  const url = `${normalizedApiBase}/${normalizedRepo}/-/releases/${encodeURIComponent(cnbReleaseId)}/assets/${encodeURIComponent(assetId)}`;
+  const response = await fetchImpl(url, {
+    method: "DELETE",
+    headers: buildCnbApiHeaders(cnbToken),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  if (!response.ok && response.status !== 404) {
+    const text = await response.text();
+    throw new Error(`Failed deleting CNB asset '${assetName}' (${response.status}): ${text}`);
+  }
+  await response.body?.cancel?.().catch(() => {});
 }
 
 function isTransientVerificationFailure(result) {

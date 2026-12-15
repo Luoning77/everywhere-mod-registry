@@ -1,0 +1,6 @@
+{
+  "$schema": "./schemas/revocations.schema.json",
+  "format": 1,
+  "id": "luoning.mods",
+  "revocations": []
+}

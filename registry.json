@@ -1,22 +1,26 @@
 {
   "$schema": "./schemas/registry.schema.json",
-  "format": 1,
-  "id": "everywhere.official",
-  "sdkVersion": "1.0.0-beta.2",
-  "githubRepo": "Sylinko/everywhere-mod-registry",
-  "cnbRepo": "sylinko/everywhere-mod-registry",
+  "format": 2,
+  "id": "luoning.mods",
+  "sdkVersion": "1.0.0-beta.4",
+  "githubRepo": "Luoning77/everywhere-mod-registry",
+  "requireSignature": false,
   "indexReleaseTag": "index",
   "title": {
-    "en": "Everywhere Official Mod Registry",
-    "zh-Hans": "Everywhere 官方 Mod 源"
+    "en": "Luoning's Everywhere Mod Registry",
+    "zh-Hans": "Luoning 的 Everywhere 模组源"
   },
   "description": {
-    "en": "Official signed mod repository for Everywhere, mirrored across GitHub Releases and CNB.",
-    "zh-Hans": "Everywhere 官方签名 Mod 仓库，提供 GitHub Releases 与 CNB 双源加速。"
+    "en": "Self-hosted Everywhere mod repository maintained by Luoning77.",
+    "zh-Hans": "由 Luoning77 维护的 Everywhere 自托管模组源。"
   },
-  "mirrors": [
-    "https://cnb.cool/sylinko/everywhere-mod-registry/-/releases/download/index/index.json"
-  ],
+  "mirrors": [],
+  "inlineVersionLimit": 1,
+  "abuseReportUrl": "https://github.com/Luoning77/everywhere-mod-registry/issues/new?title=Mod+Report:+{modId}+{version}",
+  "autoupdate": {
+    "cooldownMinutes": 15,
+    "maxRetainedVersions": 10
+  },
   "metadata": {
     "categories": {
       "ai-providers": {
@@ -69,12 +73,6 @@
       }
     },
     "labels": {
-      "official": {
-        "title": {
-          "en": "Official",
-          "zh-Hans": "官方"
-        }
-      },
       "featured": {
         "title": {
           "en": "Featured",

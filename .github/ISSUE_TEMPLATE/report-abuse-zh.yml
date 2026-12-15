@@ -1,0 +1,56 @@
+name: "报告滥用或安全问题"
+description: "举报官方模组源中模组的恶意行为、违规内容、凭据窃取或商标冒用。"
+title: "[滥用 / 安全举报]: <mod-id>"
+labels: ["security", "abuse-report", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢协助维护 Everywhere 官方模组源的安全。处理流程详见[《模组吊销与滥用举报说明》](https://github.com/Sylinko/everywhere-mod-registry/blob/main/docs/revocations.zh-Hans.md)。
+        - **保密提示**：若举报内容涉及正在泄露的凭据、未公开高危漏洞或不宜公开的样本，请改用上方「[私密安全漏洞报告](https://github.com/Sylinko/everywhere-mod-registry/security/advisories/new)」或发送邮件至 `contact@sylinko.com`。
+  - type: input
+    id: mod_id
+    attributes:
+      label: "模组 ID"
+      description: "官方模组源中列出的完整小写 Mod ID。"
+      placeholder: "例如 acme.example-mod"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "受影响版本"
+      description: "受影响的具体版本号；如所有版本均受影响请填写 all。"
+      placeholder: "例如 1.0.8 或 all"
+    validations:
+      required: false
+  - type: dropdown
+    id: category
+    attributes:
+      label: "问题类型"
+      options:
+        - "恶意代码 / 木马 / 未声明载荷"
+        - "窃取凭据、令牌或隐私数据"
+        - "篡改宿主服务 / 绕过认证或计费"
+        - "商标冒用 / 仿冒 / 版权侵权"
+        - "其他违规或滥用行为"
+    validations:
+      required: true
+  - type: input
+    id: source_url
+    attributes:
+      label: "模组来源或下载链接"
+      description: "可选：上游仓库地址、Release 链接或安装包 SHA-256 摘要。"
+      placeholder: "https://github.com/..."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "证据与复现说明"
+      description: "请详细描述观察到的异常行为、涉及的文件或网络请求，以及复现步骤。"
+      placeholder: |
+        - 观察到的行为：
+        - 复现步骤或技术证据：
+    validations:
+      required: true

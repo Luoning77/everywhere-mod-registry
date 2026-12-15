@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Mod Wishlist & Bug Reports (everywhere-mods)
+  - name: "Mod Wishlist & Bug Reports / 模组许愿与缺陷反馈 (everywhere-mods)"
     url: https://github.com/Sylinko/everywhere-mods/issues/new/choose
-    about: Request a new mod, discuss community source submissions, or report a bug in an official/community mod.
-  - name: Everywhere App Issues & Discussions
+    about: "Request a new mod, discuss community source submissions, or report a bug in a mod. / 许愿新模组、讨论源码托管或反馈单个模组的 Bug。"
+  - name: "Everywhere App Issues & Discussions / 主程序问题与讨论"
     url: https://github.com/Sylinko/Everywhere/issues
-    about: Report bugs or request features for the Everywhere desktop app or Modding SDK.
+    about: "Report bugs or request features for the Everywhere desktop app or Modding SDK. / 反馈 Everywhere 桌面端或 Modding SDK 的问题与建议。"
+  - name: "Confidential Security Advisory / 机密安全漏洞报告"
+    url: https://github.com/Sylinko/everywhere-mod-registry/security/advisories/new
+    about: "Privately report active malware, credential leaks, or high-risk abuse before public disclosure. / 私密报告在野恶意代码、凭据泄露或高危安全问题。"

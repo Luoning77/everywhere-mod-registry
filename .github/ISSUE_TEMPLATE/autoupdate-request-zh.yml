@@ -1,0 +1,52 @@
+name: "申请启用可信自动更新"
+description: "为已收录进官方模组源的模组申请启用 Scoop 式自动发布同步。"
+title: "[自动更新申请]: <mod-id>"
+labels: ["autoupdate-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        启用可信自动更新后，仓库机器人将定时同步你的 GitHub Release 并签名发布，无需每次手动提 PR。详细准入条件与配置说明请见[《可信自动更新与 SLSA 构建溯源指南》](https://github.com/Sylinko/everywhere-mod-registry/blob/main/docs/autoupdate-and-provenance.zh-Hans.md)。
+  - type: input
+    id: mod_id
+    attributes:
+      label: "模组 ID"
+      description: "须已在官方源 `mods/<mod-id>/mod.json` 中收录。"
+      placeholder: "例如 io.github.alice.outlook"
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: "上游 GitHub 仓库"
+      description: "公开的 GitHub 仓库（`owner/repo` 格式）。"
+      placeholder: "例如 Alice/EverywhereMod-Outlook"
+    validations:
+      required: true
+  - type: input
+    id: workflow
+    attributes:
+      label: "构建工作流路径"
+      description: "生成 SLSA 构建溯源证明的 GitHub Actions 工作流相对路径。"
+      placeholder: ".github/workflows/build-release.yml"
+    validations:
+      required: true
+  - type: input
+    id: asset_pattern
+    attributes:
+      label: "Release 产物文件名正则"
+      description: "匹配 Release 中 `.zip` 附件名的正则表达式（可用第 1 捕获组提取版本号）。"
+      placeholder: "^io\\.github\\.alice\\.outlook-([0-9.]+)\\.zip$"
+    validations:
+      required: true
+  - type: checkboxes
+    id: eligibility
+    attributes:
+      label: "准入自检"
+      options:
+        - label: "该模组已收录于官方源，且历史发布记录良好。"
+          required: true
+        - label: "产物在 GitHub 官方托管 Runner 公开构建，并通过 `actions/attest-build-provenance` 生成构建溯源。"
+          required: true
+        - label: "模组持续遵守《Everywhere 模组生态与可接受使用政策》。"
+          required: true
