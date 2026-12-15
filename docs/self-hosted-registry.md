@@ -146,6 +146,31 @@ If you prefer hosting `.zip` archives on GitHub Releases:
 
 Your public index URL will be `https://github.com/<owner>/<repo>/releases/download/index/index.json`.
 
+### Option C: Forking `Sylinko/everywhere-mod-registry` (Automated Release Mirror & Autoupdate)
+
+If you want Scoop-style multi-mod indexing, automated cold sharding, provenance verification, and `autoupdate.yml` polling without writing CI glue yourself, fork [`Sylinko/everywhere-mod-registry`](https://github.com/Sylinko/everywhere-mod-registry) and adapt it to your own namespace:
+
+> [!NOTE]
+> **What is CNB (`cnb.cool`)? Is it required?**  
+> **CNB (Tencent Cloud Native Build, `cnb.cool`)** is a Git and release-asset hosting platform in mainland China that the official registry uses purely as a domestic acceleration mirror alongside GitHub Releases. **CNB is completely optional** for self-hosted sources—simply remove `"cnbRepo"` and clear `"mirrors": []` in `registry.json`. The publish workflow and `publish-registry.mjs` automatically skip all CNB operations and run exclusively on GitHub Releases with zero CNB account or `CNB_TOKEN`.
+
+1. **Customize `registry.json`**:
+   - Change `"id"` to your own reverse-domain/author ID (e.g. `"alice.mods"`, avoiding reserved `everywhere*` / `*sylinko*` names).
+   - Set `"githubRepo"` to `"<your-user>/<your-repo>"`, delete `"cnbRepo"`, and set `"mirrors": []`.
+   - Update `"title"`, `"description"`, and `"abuseReportUrl"` to point to your own repository.
+   - *(Optional initial bring-up)* If you want Actions to publish an unsigned `index.json` immediately before creating a signing key, set `"requireSignature": false`.
+2. **Update `revocations.json` and `.github/CODEOWNERS`**:
+   - In `revocations.json`, set `"id"` to match your `registry.json` `id` and clear `"revocations": []`.
+   - In `.github/CODEOWNERS`, replace `@DearVa` with your own `@<github-handle>`.
+3. **Replace `mods/*` with your own mods**:
+   - Remove upstream `mods/*` folders and keep only your own `mods/<your-mod-id>/mod.json` (optionally adding `"autoupdate"` pointing at your mod source repository).
+4. **Configure optional ECDSA P-256 signing *(Recommended)***:
+   - Run `Everywhere.Modding.Sdk keygen registry-signing.pem registry-signing.pub`, add the `.pem` contents as Secret `MOD_REGISTRY_SIGNING_PRIVATE_KEY` in **GitHub Settings → Environments → `registry-publish`**, and remove `"requireSignature": false`. Users will then get automatic TOFU public-key pinning instead of an unsigned-source warning.
+5. **Add discovery metadata**:
+   - Tag your source repo with GitHub Topic `everywhere-mod-registry` (and mod repos with `everywhere-mod`), and generate adaptive README badges at [everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges).
+
+Your public index URL will be `https://github.com/<your-user>/<your-repo>/releases/download/index/index.json`.
+
 ---
 
 ## 4. Discovery, Deep Links & README Badges

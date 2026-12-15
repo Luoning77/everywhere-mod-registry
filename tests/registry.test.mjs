@@ -1442,3 +1442,162 @@ test("publish-registry: prefetches GitHub via GraphQL and CNB via paginated list
     "gh:index/index.json",
   ]);
 });
+
+test("build-registry & publish-registry: supports GitHub-only self-hosted registry with omitted cnbRepo, mirrors, and unsigned index", async (t) => {
+  const tempRoot = makeTempDir();
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+
+  const v1Zip = Buffer.from("zip-github-only-v1", "utf8");
+  const v1Sha = sha256Buffer(v1Zip);
+
+  const fakeSdkPath = path.join(tempRoot, "Everywhere.Modding.Sdk.dll");
+  fs.writeFileSync(fakeSdkPath, "stub", "utf8");
+  const prevOverride = process.env.EVERYWHERE_MODDING_SDK_DLL;
+  process.env.EVERYWHERE_MODDING_SDK_DLL = fakeSdkPath;
+  t.after(() => {
+    if (prevOverride === undefined) delete process.env.EVERYWHERE_MODDING_SDK_DLL;
+    else process.env.EVERYWHERE_MODDING_SDK_DLL = prevOverride;
+  });
+
+  const selfHostedConfig = createBaseRegistryConfig({
+    format: 2,
+    id: "alice.mods",
+    sdkVersion: "1.0.0-beta.4",
+    githubRepo: "Alice/everywhere-mod-registry",
+    requireSignature: false,
+  });
+  delete selfHostedConfig.cnbRepo;
+  delete selfHostedConfig.mirrors;
+
+  writeJson(path.join(tempRoot, "registry.json"), selfHostedConfig);
+  writeJson(path.join(tempRoot, "revocations.json"), {
+    format: 1,
+    id: "alice.mods",
+    revocations: [],
+  });
+  writeJson(path.join(tempRoot, "mods", "alice.tool", "mod.json"), {
+    id: "alice.tool",
+    category: "utilities",
+    versions: [
+      {
+        version: "1.0.0",
+        sourceUrl: "https://github.com/Alice/Tool/releases/download/v1.0.0/alice.tool-1.0.0.zip",
+        sha256: v1Sha,
+        channels: ["stable"],
+      },
+    ],
+  });
+
+  const buildFetch = async (url) => {
+    if (url.endsWith("alice.tool-1.0.0.zip")) return new Response(v1Zip, { status: 200 });
+    return new Response("Not found", { status: 404 });
+  };
+
+  let sdkCliArgs = null;
+  const mockExecSdk = (_cmd, args) => {
+    sdkCliArgs = args;
+    const specPath = args[2];
+    const outputIndexPath = args[3];
+    const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+    writeJson(outputIndexPath, {
+      format: 2,
+      id: "alice.mods",
+      generatedAt: spec.generatedAt,
+      revocations: spec.revocations,
+      mods: [
+        {
+          id: "alice.tool",
+          totalVersionCount: 1,
+          versions: [
+            {
+              version: "1.0.0",
+              artifact: { url: "../alice.tool-1.0.0/alice.tool-1.0.0.zip", size: v1Zip.byteLength, sha256: v1Sha },
+            },
+          ],
+        },
+      ],
+    });
+  };
+
+  await runBuildRegistry(["--repo-root", tempRoot, "--output", path.join(tempRoot, "dist")], {
+    fetchImpl: buildFetch,
+    execFileSyncImpl: mockExecSdk,
+  });
+
+  // Unsigned self-hosted builds omit the private key CLI arg cleanly.
+  assert.equal(sdkCliArgs.length, 4);
+  const planPath = path.join(tempRoot, "dist", "publish-plan.json");
+  const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+  assert.equal(plan.cnbRepo, null);
+
+  const prevGh = process.env.GITHUB_TOKEN;
+  const prevCnb = process.env.CNB_TOKEN;
+  process.env.GITHUB_TOKEN = "test-gh-token";
+  delete process.env.CNB_TOKEN;
+  t.after(() => {
+    if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGh;
+    if (prevCnb === undefined) delete process.env.CNB_TOKEN;
+    else process.env.CNB_TOKEN = prevCnb;
+  });
+
+  const seenHosts = new Set();
+  const uploaded = [];
+  const publishFetch = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+    seenHosts.add(parsedUrl.hostname);
+    if (parsedUrl.hostname.includes("cnb.cool")) {
+      throw new Error(`Unexpected CNB request when cnbRepo is null: ${url}`);
+    }
+    const method = init.method ?? "GET";
+    if (url === "https://api.github.com/graphql" && method === "POST") {
+      return new Response(JSON.stringify({ data: { repository: { r0: null } } }), { status: 200 });
+    }
+    if (url.startsWith("https://api.github.com/")) {
+      if (method === "GET" && url.includes("/releases/tags/")) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (method === "POST" && url.endsWith("/releases")) {
+        const payload = JSON.parse(init.body);
+        const relId = payload.tag_name === "index" ? 20 : 10;
+        return new Response(JSON.stringify({
+          id: relId,
+          tag_name: payload.tag_name,
+          upload_url: `https://uploads.github.com/repos/Alice/everywhere-mod-registry/releases/${relId}/assets{?name,label}`,
+          assets: [],
+        }), { status: 201 });
+      }
+    }
+    if (url.startsWith("https://uploads.github.com/")) {
+      const name = parsedUrl.searchParams.get("name");
+      const releaseTag = url.includes("/releases/20/") ? "index" : "alice.tool-1.0.0";
+      const bodyBuf = Buffer.from(init.body);
+      uploaded.push(`${releaseTag}/${name}`);
+      return new Response(JSON.stringify({
+        id: 500 + uploaded.length,
+        name,
+        state: "uploaded",
+        size: bodyBuf.byteLength,
+        digest: `sha256:${sha256Buffer(bodyBuf)}`,
+        browser_download_url: `https://github.com/Alice/everywhere-mod-registry/releases/download/${releaseTag}/${name}`,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  };
+
+  await runPublishRegistry(["--plan", planPath], {
+    fetchImpl: publishFetch,
+    pushTagFn: () => {
+      throw new Error("pushTagFn should not be called when cnbRepo is null");
+    },
+    retryDelayMs: 0,
+  });
+
+  assert.ok(![...seenHosts].some((h) => h.includes("cnb.cool")));
+  assert.deepEqual(uploaded.sort(), [
+    "alice.tool-1.0.0/alice.tool-1.0.0.zip",
+    "index/index.json",
+    "index/provenance.json",
+    "index/revocations.json",
+  ]);
+});

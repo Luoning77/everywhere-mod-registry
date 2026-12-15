@@ -720,9 +720,11 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     throw new Error("GITHUB_TOKEN is required.");
   }
 
+  const hasCnbMirror = typeof plan.cnbRepo === "string" && plan.cnbRepo.trim().length > 0;
+  const effectiveSkipCnb = options.skipCnb || !hasCnbMirror;
   const cnbToken = process.env.CNB_TOKEN?.trim();
-  if (!options.skipCnb && !cnbToken) {
-    throw new Error("CNB_TOKEN is required unless --skip-cnb is set.");
+  if (!effectiveSkipCnb && !cnbToken) {
+    throw new Error("CNB_TOKEN is required when cnbRepo is configured unless --skip-cnb is set.");
   }
 
   // Validate candidate index and companion JSON assets locally before mutating any remote releases.
@@ -756,7 +758,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
 
   let knownCnbRefs = null;
   let prefetchedCnbReleases = new Map();
-  if (!options.skipCnb) {
+  if (!effectiveSkipCnb) {
     if (pushTagFn === pushTagToCnb && allImmutableTags.length > 0) {
       try {
         knownCnbRefs = prefetchCnbGitRefs({ cnbRepo: plan.cnbRepo, cnbToken });
@@ -816,7 +818,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
       }
     }
 
-    if (!options.skipCnb) {
+    if (!effectiveSkipCnb) {
       if (!(knownCnbRefs?.hasMain && knownCnbRefs.tags.has(rel.tag))) {
         pushTagFn({
           tagName: rel.tag,
@@ -918,7 +920,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
     }
 
     let cnbMetaRelease = null;
-    if (!options.skipCnb) {
+    if (!effectiveSkipCnb) {
       if (!(knownCnbRefs?.hasMain && knownCnbRefs.tags.has(metaRel.tag))) {
         pushTagFn({
           tagName: metaRel.tag,
@@ -972,7 +974,7 @@ export async function runPublishRegistry(argv = process.argv.slice(2), deps = {}
   const indexTag = plan.indexReleaseTag || "index";
   console.log(`Updating rolling index release '${indexTag}'...`);
 
-  if (!options.skipCnb) {
+  if (!effectiveSkipCnb) {
     pushTagFn({ tagName: indexTag, cnbRepo: plan.cnbRepo, cnbToken });
     const cnbIndexRelease = await ensureCnbRelease({
       tagName: indexTag,

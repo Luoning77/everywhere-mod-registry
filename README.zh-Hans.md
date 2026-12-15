@@ -10,8 +10,8 @@
 ## 分发 Everywhere 模组的三条路径
 
 1. **自托管模组源（完全独立）**
-   - 自行构建模组包并用 `Everywhere.Modding.Sdk build-index` 生成并签名你自己的 `index.json`。
-   - 部署在任意 HTTPS 地址上（例如 GitHub Pages 或 Releases），用户即可在 Everywhere **模组 → 扩展源管理** 或通过 **[everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges)** 生成的一键订阅 / 安装徽章直接唤起添加——无需提 PR 或经过官方审核。详见 [自托管模组源指南](docs/self-hosted-registry.zh-Hans.md)。
+   - 自行构建模组包并用 `Everywhere.Modding.Sdk build-index` 生成并签名 `index.json`（部署至 GitHub Pages 或 GitHub Releases），**或者**直接 Fork 本仓库作为自动化 GitHub Releases 模组源模板（按需开启自动更新；详见 [自托管模组源指南](docs/self-hosted-registry.zh-Hans.md)）。
+   - 部署在任意 HTTPS 地址上，用户即可在 Everywhere **模组 → 扩展源管理** 或通过 **[everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges)** 生成的一键订阅 / 安装徽章直接唤起添加——无需提 PR 或经过官方审核。
    - **GitHub Topics 发现约定**：建议为单个模组源码仓库添加 [`everywhere-mod`](https://github.com/topics/everywhere-mod) Topic，为自托管索引源仓库添加 [`everywhere-mod-registry`](https://github.com/topics/everywhere-mod-registry) Topic，便于社区无需中心登记即可通过 GitHub Topic 发现彼此的模组与源。
 2. **自建模组包、收录入官方源（`Sylinko/everywhere-mod-registry`，本仓库）**
    - 作者自行编译并发布 `.zip` 模组包（例如发布在自己的 GitHub Releases），再通过 PR 向本仓库提交 `mods/<mod-id>/mod.json`。
@@ -24,7 +24,7 @@
 
 - **纯声明式 Git 仓库**：Git 仅跟踪 [`registry.json`](registry.json)、[`revocations.json`](revocations.json) 和 `mods/<mod-id>/mod.json`，绝不将 `.zip` 产物或提取出的文档提交进 Git。
 - **官方不可变镜像 + ECDSA P-256 签名（入库后防篡改）**：
-  - 每个版本 `<mod-id>-<version>` 都会被镜像到 **GitHub Releases** 与 **CNB Releases** 的不可变发行版中，并在切换 `index.json` 前完成大小、SHA-256 摘要与匿名 HTTP 下载验证。
+  - 每个版本 `<mod-id>-<version>` 都会被镜像到 **GitHub Releases** 与 **CNB Releases**（即 `cnb.cool`，腾讯云原生构建平台，官方源将其作为中国大陆直连下载加速镜像；**CNB 对个人/第三方自建源完全非必须**，在 `registry.json` 中省略 `cnbRepo` 与 `mirrors` 即可纯走 GitHub Releases，无需注册 CNB 或配置 `CNB_TOKEN`），并在切换 `index.json` 前完成大小、SHA-256 摘要与匿名 HTTP 下载验证。
   - 发布完成后，即便上游作者删除仓库或事后替换自己 Release 中的 `.zip`，官方镜像与客户端 `ModArtifactVerifier` 也会严格校验体积、SHA-256 与 ECDSA P-256 签名，确保无法被静默掉包。
   - 客户端 `HttpModSource` 通过 Happy-Eyeballs 竞速与 `ETag` 缓存，使海外用户直连 GitHub、中国大陆用户直连 CNB 加速。
 - **SLSA 构建溯源（`provenance.json`，入库前源码-产物强绑定）**：

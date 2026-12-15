@@ -10,8 +10,8 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
 ## Three Ways to Distribute an Everywhere Mod
 
 1. **Self-Hosted Repository (Full Independence)**
-   - Build your mod packages and generate + sign your own `index.json` with `Everywhere.Modding.Sdk build-index`.
-   - Host it over HTTPS anywhere (e.g. GitHub Pages or Releases); users add your repository URL directly from **Mods → Sources** or via an HTTPS / `sylinko-everywhere://` one-click badge generated at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**—no PR or review required. See the [Self-Hosting Guide](docs/self-hosted-registry.md).
+   - Build your mod packages and generate + sign your own `index.json` with `Everywhere.Modding.Sdk build-index` (for example deployed to GitHub Pages or GitHub Releases), **or** fork this repository as an automated GitHub Releases template (with optional CNB mirroring and autoupdate; see [Self-Hosting Guide](docs/self-hosted-registry.md)).
+   - Host it over HTTPS anywhere; users add your repository URL directly from **Mods → Sources** or via an HTTPS / `sylinko-everywhere://` one-click badge generated at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**—no PR or review required.
    - **GitHub discovery convention**: Tag individual mod repositories with [`everywhere-mod`](https://github.com/topics/everywhere-mod) and self-hosted repository index repos with [`everywhere-mod-registry`](https://github.com/topics/everywhere-mod-registry) so users can discover community feeds easily on GitHub without a central gatekeeper.
 2. **Official Registry — Self-Built Package (`Sylinko/everywhere-mod-registry`, this repo)**
    - You build and release your `.zip` archive yourself (e.g. on GitHub Releases) and submit `mods/<mod-id>/mod.json` here via Pull Request.
@@ -24,7 +24,7 @@ Declarative catalog and release-mirror automation for the **Everywhere** officia
 
 - **Pure declarative Git repo**: Git tracks only [`registry.json`](registry.json), [`revocations.json`](revocations.json), and `mods/<mod-id>/mod.json`. Mod `.zip` archives and extracted documentation assets are never committed to Git.
 - **Immutable official mirror + ECDSA P-256 signatures (post-publish integrity)**:
-  - Each version `<mod-id>-<version>` is mirrored into immutable releases on both **GitHub Releases** and **CNB Releases**, verified by exact byte length, SHA-256 digest, and anonymous HTTP download before `index.json` is updated.
+  - Each version `<mod-id>-<version>` is mirrored into immutable releases on both **GitHub Releases** and **CNB Releases** (`cnb.cool`, Tencent Cloud Native Build—a Git and artifact hosting platform in mainland China used here solely as a domestic download acceleration mirror; **CNB is completely optional** for self-hosted forks and can be disabled simply by omitting `cnbRepo` and `mirrors` in `registry.json`), verified by exact byte length, SHA-256 digest, and anonymous HTTP download before `index.json` is updated.
   - Once published, even if an upstream author deletes or alters their own release asset, the official mirror and Everywhere's `ModArtifactVerifier` enforce exact size, SHA-256, and ECDSA P-256 signatures.
   - `HttpModSource` races GitHub and CNB (Happy-Eyeballs) with `ETag` caching so overseas users hit GitHub while mainland China users hit CNB directly.
 - **SLSA Build Provenance (`provenance.json`, pre-publish source-to-binary link)**:

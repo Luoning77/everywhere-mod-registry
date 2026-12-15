@@ -146,6 +146,31 @@ jobs:
 
 生成后的订阅地址为 `https://github.com/<owner>/<repo>/releases/download/index/index.json`。
 
+### 方案 C：Fork 本仓库作为个人/团队多模组源（自带自动化镜像与 Autoupdate）
+
+如果你希望省去自己编写打包发布脚本的成本，直接复用冷分片、`format: 2` 图标外置、SLSA 校验以及 `autoupdate.yml` 定时巡检能力，可以直接 Fork [`Sylinko/everywhere-mod-registry`](https://github.com/Sylinko/everywhere-mod-registry) 改成你自己的源：
+
+> [!NOTE]
+> **什么是 CNB（`cnb.cool`）？自建源必须要用吗？**  
+> **CNB（腾讯云原生构建平台，`cnb.cool`）** 是中国大陆的代码与 Release 制品托管平台，官方源将其作为国内用户的直连加速镜像（海外走 GitHub Releases，国内自动竞速走 CNB）。**个人/第三方自建源完全不需要 CNB**：只要在 `registry.json` 中删除 `"cnbRepo"` 并将 `"mirrors"` 设为空数组 `[]`，发布脚本和工作流会自动跳过全部 CNB 同步步骤，无需注册 CNB 账号，也无需配置 `CNB_TOKEN`。
+
+1. **修改 `registry.json`**：
+   - 将 `"id"` 改为你自己的标识符（例如 `"alice.mods"`，避免使用保留前缀 `everywhere*` / `*sylinko*`）。
+   - 将 `"githubRepo"` 改为 `"<你的用户名>/<你的仓库名>"`，删除 `"cnbRepo"` 并将 `"mirrors"` 设为 `[]`。
+   - 更新 `"title"`、`"description"` 与 `"abuseReportUrl"` 指向你的仓库。
+   - *（可选：先跑通流程）* 若暂时不想配置签名私钥，可先加上 `"requireSignature": false`，CI 会自动降级发布未签名 `index.json`。
+2. **同步修改 `revocations.json` 与 `.github/CODEOWNERS`**：
+   - 将 `revocations.json` 的 `"id"` 改为与 `registry.json` 一致，并清空 `"revocations": []`。
+   - 将 `.github/CODEOWNERS` 中的 `@DearVa` 替换为你的 `@<GitHub 用户名>`。
+3. **清理上游 `mods/*`，只保留你自己的模组清单**：
+   - 删掉上游自带的 `mods/*` 目录，保留你自己的 `mods/<your-mod-id>/mod.json`（可选开启 `"autoupdate"` 自动跟踪你的模组仓库新版本）。
+4. **配置 ECDSA P-256 签名私钥*（推荐，完成后可删除 `requireSignature: false`）***：
+   - 用 `Everywhere.Modding.Sdk keygen` 生成密钥对后，在 GitHub 仓库的 **Settings → Environments → `registry-publish`** 中添加 Secret `MOD_REGISTRY_SIGNING_PRIVATE_KEY`；之后用户在客户端首次添加你的源即可享受 TOFU 公钥钉扎保护且不再弹出未签名警告。
+5. **完善发现信息**：
+   - 给你的模组源码仓库打上 Topic `everywhere-mod`，给这个自建源仓库打上 Topic `everywhere-mod-registry`，并到 [everywhere.sylinko.com/zh/mods/badges](https://everywhere.sylinko.com/zh/mods/badges) 生成自适应明暗主题的一键订阅/安装徽章。
+
+生成后的订阅地址为 `https://github.com/<你的用户名>/<你的仓库名>/releases/download/index/index.json`。
+
 ---
 
 ## 4. 社区发现、协议唤起与 README 徽章

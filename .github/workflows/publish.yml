@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Sign index and sync GitHub + CNB releases
+    name: Build, sign, and publish mod registry
     runs-on: ubuntu-24.04
     environment: registry-publish
     steps:
@@ -77,21 +77,23 @@ jobs:
           SKIP_CNB: ${{ inputs.skip_cnb || 'false' }}
         run: |
           set -euo pipefail
-          if [[ -z "${SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
-            echo "::error::Secret MOD_REGISTRY_SIGNING_PRIVATE_KEY is required in environment 'registry-publish'."
+          REQUIRE_SIG="$(node -e 'const fs = require("node:fs"); const r = JSON.parse(fs.readFileSync("registry.json", "utf8")); console.log(r.requireSignature !== false ? "true" : "false")')"
+          BUILD_ARGS=(--output dist --verify-provenance --summary "$GITHUB_STEP_SUMMARY")
+
+          if [[ -n "${SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            KEY_FILE="$(mktemp "$RUNNER_TEMP/registry-signing.XXXXXX.pem")"
+            trap 'rm -f "$KEY_FILE"' EXIT
+            printf '%s\n' "$SIGNING_PRIVATE_KEY_PEM" > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            BUILD_ARGS+=(--private-key "$KEY_FILE")
+          elif [[ "$REQUIRE_SIG" == "true" ]]; then
+            echo "::error::Secret MOD_REGISTRY_SIGNING_PRIVATE_KEY is required in environment 'registry-publish' (or set \"requireSignature\": false in registry.json for an unsigned self-hosted registry)."
             exit 1
+          else
+            echo "::warning::MOD_REGISTRY_SIGNING_PRIVATE_KEY is not set and requireSignature is false; publishing an unsigned index.json."
           fi
 
-          KEY_FILE="$(mktemp "$RUNNER_TEMP/registry-signing.XXXXXX.pem")"
-          trap 'rm -f "$KEY_FILE"' EXIT
-          printf '%s\n' "$SIGNING_PRIVATE_KEY_PEM" > "$KEY_FILE"
-          chmod 600 "$KEY_FILE"
-
-          node scripts/build-registry.mjs \
-            --output dist \
-            --verify-provenance \
-            --private-key "$KEY_FILE" \
-            --summary "$GITHUB_STEP_SUMMARY"
+          node scripts/build-registry.mjs "${BUILD_ARGS[@]}"
 
           if [[ "$SKIP_CNB" == "true" ]]; then
             node scripts/publish-registry.mjs --plan dist/publish-plan.json --skip-cnb

@@ -37,6 +37,7 @@ const ALLOWED_REGISTRY_KEYS = new Set([
   "sdkVersion",
   "githubRepo",
   "cnbRepo",
+  "requireSignature",
   "indexReleaseTag",
   "title",
   "description",
@@ -350,19 +351,29 @@ function validateRegistryConfig(registry, allowLocalhostHttp) {
   if (typeof registry.githubRepo !== "string" || !REPO_SLUG_PATTERN.test(registry.githubRepo)) {
     throw new Error(`registry.json has invalid githubRepo '${registry.githubRepo}'.`);
   }
-  if (typeof registry.cnbRepo !== "string" || !REPO_SLUG_PATTERN.test(registry.cnbRepo)) {
+  if (
+    registry.cnbRepo !== undefined
+    && registry.cnbRepo !== null
+    && registry.cnbRepo !== ""
+    && (typeof registry.cnbRepo !== "string" || !REPO_SLUG_PATTERN.test(registry.cnbRepo))
+  ) {
     throw new Error(`registry.json has invalid cnbRepo '${registry.cnbRepo}'.`);
+  }
+  if (registry.requireSignature !== undefined && typeof registry.requireSignature !== "boolean") {
+    throw new Error("registry.json requireSignature must be a boolean when specified.");
   }
   validateReleaseTag(registry.indexReleaseTag, "registry.indexReleaseTag");
 
   validateLocalizedMap(registry.title, "registry.title");
   validateLocalizedMap(registry.description, "registry.description");
 
-  if (!Array.isArray(registry.mirrors)) {
-    throw new Error("registry.mirrors must be an array.");
-  }
-  for (const mirror of registry.mirrors) {
-    validateSourceUrl(mirror, "registry.mirrors[]", allowLocalhostHttp);
+  if (registry.mirrors !== undefined) {
+    if (!Array.isArray(registry.mirrors)) {
+      throw new Error("registry.mirrors must be an array.");
+    }
+    for (const mirror of registry.mirrors) {
+      validateSourceUrl(mirror, "registry.mirrors[]", allowLocalhostHttp);
+    }
   }
 
   if (registry.autoupdate !== undefined) {
@@ -1106,7 +1117,7 @@ function collectPublishPlan({ registry, effectiveFormat, builtIndex, catalogsByM
     format: 1,
     indexFormat: effectiveFormat,
     githubRepo: registry.githubRepo,
-    cnbRepo: registry.cnbRepo,
+    cnbRepo: registry.cnbRepo || null,
     indexReleaseTag: registry.indexReleaseTag,
     index: describeJsonAsset("index.json", indexPath),
     companions: companionAssets,

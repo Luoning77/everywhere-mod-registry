@@ -9,11 +9,9 @@
     "id",
     "sdkVersion",
     "githubRepo",
-    "cnbRepo",
     "indexReleaseTag",
     "title",
     "description",
-    "mirrors",
     "metadata"
   ],
   "properties": {
@@ -32,8 +30,12 @@
       "pattern": "^[^/\\s]+/[^/\\s]+$"
     },
     "cnbRepo": {
-      "type": "string",
+      "type": ["string", "null"],
       "pattern": "^[^/\\s]+/[^/\\s]+$"
+    },
+    "requireSignature": {
+      "type": "boolean",
+      "default": true
     },
     "indexReleaseTag": {
       "type": "string",
