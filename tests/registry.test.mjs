@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   extractGitHubRepoFromSourceUrl,
   normalizeWorkflowPath,
@@ -368,6 +369,9 @@ test("build-registry: blocks revoked versions and emits signed revocations.json 
 
   // Matching attestation succeeds and writes signed companion documents
   const summaryPath = path.join(tempRoot, "dist", "summary.md");
+  writeJson(path.join(tempRoot, "dist", "autoupdate-result.json"), {
+    commitMessage: "chore(autoupdate): should not survive dist wipe",
+  });
   await runBuildRegistry(
     ["--repo-root", tempRoot, "--output", "dist", "--verify-provenance", "--private-key", keyPath, "--summary", summaryPath],
     {
@@ -388,6 +392,7 @@ test("build-registry: blocks revoked versions and emits signed revocations.json 
 
   const summaryContent = fs.readFileSync(summaryPath, "utf8");
   assert.match(summaryContent, /REV-BLOCKED/);
+  assert.equal(fs.existsSync(path.join(tempRoot, "dist", "autoupdate-result.json")), false);
 
   const signedRevocations = JSON.parse(fs.readFileSync(path.join(tempRoot, "dist", "site", "revocations.json"), "utf8"));
   const signedProvenance = JSON.parse(fs.readFileSync(path.join(tempRoot, "dist", "site", "provenance.json"), "utf8"));
@@ -1600,4 +1605,67 @@ test("build-registry & publish-registry: supports GitHub-only self-hosted regist
     "index/provenance.json",
     "index/revocations.json",
   ]);
+});
+
+test("autoupdate workflow keeps result JSON outside dist so the commit step can read it after build-registry wipes --output", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "autoupdate.yml"), "utf8");
+
+  assert.doesNotMatch(workflow, /dist\/autoupdate-result\.json/);
+  assert.match(workflow, /AUTOUPDATE_RESULT_JSON:\s*\$\{\{\s*runner\.temp\s*\}\}\/autoupdate-result\.json/);
+  assert.match(workflow, /--output-json "\$AUTOUPDATE_RESULT_JSON"/);
+  assert.match(workflow, /readFileSync\(process\.env\.AUTOUPDATE_RESULT_JSON/);
+});
+
+test("autoupdate: writes --output-json to an absolute path outside the repository", async (t) => {
+  const tempRoot = makeTempDir();
+  const resultDir = makeTempDir("everywhere-autoupdate-result-");
+  t.after(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    fs.rmSync(resultDir, { recursive: true, force: true });
+  });
+
+  writeJson(path.join(tempRoot, "registry.json"), createBaseRegistryConfig());
+  writeJson(path.join(tempRoot, "revocations.json"), {
+    format: 1,
+    id: "everywhere.test",
+    revocations: [],
+  });
+  writeJson(path.join(tempRoot, "mods", "acme.demo", "mod.json"), {
+    id: "acme.demo",
+    category: "utilities",
+    autoupdate: {
+      provider: "github-release",
+      repo: "Acme/Demo",
+      assetPattern: "^acme\\.demo-([0-9]+\\.[0-9]+\\.[0-9]+)\\.zip$",
+    },
+    versions: [
+      {
+        version: "1.0.0",
+        sourceUrl: "https://github.com/Acme/Demo/releases/download/v1.0.0/acme.demo-1.0.0.zip",
+        sha256: "0".repeat(64),
+        channels: ["stable"],
+      },
+    ],
+  });
+
+  const resultPath = path.join(resultDir, "autoupdate-result.json");
+  const result = await runAutoupdate(
+    ["--repo-root", tempRoot, "--output-json", resultPath],
+    {
+      nowMs: Date.parse("2026-12-13T12:00:00Z"),
+      fetchImpl: async (url) => {
+        if (String(url).includes("/releases?per_page=20")) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    },
+  );
+
+  assert.equal(result.checked, 1);
+  assert.equal(fs.existsSync(resultPath), true);
+  const written = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+  assert.equal(written.checked, 1);
+  assert.equal(written.updated.length, 0);
 });

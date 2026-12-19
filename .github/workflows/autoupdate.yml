@@ -79,9 +79,10 @@ jobs:
           MOD_ID: ${{ inputs.mod_id || '' }}
           IGNORE_COOLDOWN: ${{ inputs.ignore_cooldown || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          AUTOUPDATE_RESULT_JSON: ${{ runner.temp }}/autoupdate-result.json
         run: |
           set -euo pipefail
-          args=(--summary "$GITHUB_STEP_SUMMARY" --output-json dist/autoupdate-result.json)
+          args=(--summary "$GITHUB_STEP_SUMMARY" --output-json "$AUTOUPDATE_RESULT_JSON")
           if [[ -n "$MOD_ID" ]]; then
             args+=(--mod "$MOD_ID")
           fi
@@ -119,6 +120,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           USED_APP_TOKEN: ${{ steps.app_token.outputs.token != '' && 'true' || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          AUTOUPDATE_RESULT_JSON: ${{ runner.temp }}/autoupdate-result.json
         run: |
           set -euo pipefail
           if [[ "$DRY_RUN" == "true" ]] || [[ -z "$(git status --porcelain mods/)" ]]; then
@@ -175,7 +177,7 @@ jobs:
             --verify-provenance \
             --summary "$GITHUB_STEP_SUMMARY"
 
-          COMMIT_MSG="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync("dist/autoupdate-result.json", "utf8")); console.log(r.commitMessage || "chore(autoupdate): update mod manifests");')"
+          COMMIT_MSG="$(node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.env.AUTOUPDATE_RESULT_JSON, "utf8")); console.log(r.commitMessage || "chore(autoupdate): update mod manifests");')"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
