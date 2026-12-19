@@ -18,13 +18,19 @@
   },
   "versions": [
     {
-      "version": "26.12.11+46dd16f",
-      "sourceUrl": "https://github.com/Luoning77/grok-oauth-for-everywhere/releases/download/v26.12.11/luoning.grok-oauth-26.12.11.zip",
-      "sha256": "9bf7a884852bc8e33b8f28c2da63faccda5e9da66b172cde9d5a51ce4e867353",
-      "publishedAt": 1797262449,
+      "version": "26.12.13",
+      "sourceUrl": "https://github.com/Luoning77/grok-oauth-for-everywhere/releases/download/v26.12.13/luoning.grok-oauth-26.12.13.zip",
+      "sha256": "e26643923fb992254ebd7530c9c62baf8feb55797e5b0d8550064c2b696ee523",
+      "publishedAt": 1797594320,
       "channels": [
         "stable"
       ]
+    },
+    {
+      "version": "26.12.11+46dd16f",
+      "sourceUrl": "https://github.com/Luoning77/grok-oauth-for-everywhere/releases/download/v26.12.11/luoning.grok-oauth-26.12.11.zip",
+      "sha256": "9bf7a884852bc8e33b8f28c2da63faccda5e9da66b172cde9d5a51ce4e867353",
+      "publishedAt": 1797262449
     },
     {
       "version": "26.12.6+94ef24e",
